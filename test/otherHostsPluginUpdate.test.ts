@@ -12,9 +12,11 @@ vi.mock('../src/renderer/src/state/usePredictions', async importOriginal => ({
 const { dismissHostUpdate, forgetHostPluginRows, hostPluginRow, hostUpdateRunning, readHostPlugin, runHostUpdate } = await import(
   '../src/renderer/src/state/otherHostsPluginUpdate'
 )
-const { currentUpdate, setUpdate } = await import('../src/renderer/src/state/pluginUpdate')
+const { currentUpdate, runUpdate, setUpdate, settledOutcome, settleUpdateRow } = await import('../src/renderer/src/state/pluginUpdate')
+const { setDashboardProfilesHost } = await import('../src/renderer/src/state/dashboardProfile')
 const { keptWritable } = await import('../src/main/keptHosts')
 import type { UpdateHttp } from '../src/renderer/src/state/pluginUpdate'
+import type { PluginStatus } from '../src/renderer/src/state/plugin'
 
 const A = 'https://a.example'
 const B = 'https://b.example'
@@ -96,12 +98,72 @@ describe("another combined dashboard's plugin update (Eric, 2026-11-28)", () => 
 
 describe("another dashboard's plugin status", () => {
   it('keeps what it said before when a read cannot tell', async () => {
-    await readHostPlugin(A, async () => report('0.2.0'))
-    await readHostPlugin(A, async () => {
+    await readHostPlugin(A, null, async () => report('0.2.0'))
+    await readHostPlugin(A, null, async () => {
       throw new Error('offline')
     })
     expect(hostPluginRow(A).status).toMatchObject({ state: 'reported', version: '0.2.0' })
     expect(hostPluginRow(A).checking).toBe(false)
+  })
+})
+
+describe('a finished outcome a later report settles (hermes-conduit#3477)', () => {
+  /** A host whose update start fails outright, whose plugin reports `version` and whose gateway `serves` or not. */
+  const failingHost =
+    (version: string, serves: boolean): UpdateHttp =>
+    async (method, path) => {
+      if (method === 'POST') throw Object.assign(new Error('refused'), { code: 500 })
+      if (path.includes('/capabilities')) return report(version)
+      if (path === '/api/status') return { gateway_running: serves, gateway_state: serves ? 'running' : 'stopped' }
+      return {}
+    }
+
+  // Hosts of their own: a run an earlier test left going keeps its host's row.
+  const D = 'https://d.example'
+  const E = 'https://e.example'
+  const F = 'https://f.example'
+
+  it('settles a failure the report contradicts once the gateway serves', async () => {
+    await runHostUpdate(D, false, '0.2.0', failingHost('0.2.0', true))
+    expect(hostPluginRow(D).update).toEqual({ phase: 'updated', version: '0.2.0' })
+  })
+
+  it('keeps a failure while the gateway is down, or while the plugin is still older', async () => {
+    await runHostUpdate(E, false, '0.2.0', failingHost('0.2.0', false))
+    expect(hostPluginRow(E).update.phase).toBe('failed')
+    await runHostUpdate(F, false, '0.2.0', failingHost('0.1.0', true))
+    expect(hostPluginRow(F).update.phase).toBe('failed')
+  })
+
+  it('settles a restart done, and a host run whose update is still on offer goes', async () => {
+    const reported: PluginStatus = { state: 'reported', version: '0.2.0', loadedVersion: '0.2.0', restartNeeded: false, managedBy: null, capabilities: [], degraded: [] }
+    const none: UpdateHttp = async () => ({})
+    expect(await settledOutcome({ phase: 'needsDashboardRestart', detail: null }, reported, '0.2.0', none)).toEqual({ phase: 'updated', version: '0.2.0' })
+    expect(await settledOutcome({ phase: 'needsDashboardRestart', detail: null }, { ...reported, restartNeeded: true } as PluginStatus, '0.2.0', none)).toBeNull()
+    expect(await settledOutcome({ phase: 'runningOnHost' }, reported, '0.2.0', none)).toEqual({ phase: 'updated', version: '0.2.0' })
+    expect(await settledOutcome({ phase: 'runningOnHost' }, reported, '0.3.0', none)).toBeNull()
+    // Nothing settles a host's outcome before the release is read (desktop#776 review); a restart done still does.
+    expect(await settledOutcome({ phase: 'runningOnHost' }, reported, null, none)).toBeNull()
+    expect(await settledOutcome({ phase: 'failed', detail: 'x' }, reported, null, none)).toBeNull()
+    expect(await settledOutcome({ phase: 'needsDashboardRestart', detail: null }, reported, null, none)).toEqual({ phase: 'updated', version: '0.2.0' })
+  })
+
+  it("settles this dashboard's own finished row, and never another dashboard's", async () => {
+    const reported: PluginStatus = { state: 'reported', version: '0.2.0', loadedVersion: '0.2.0', restartNeeded: false, managedBy: null, capabilities: [], degraded: [] }
+    const serves = failingHost('0.2.0', true)
+    setDashboardProfilesHost('https://g.example')
+    await runUpdate(() => undefined, false, '0.2.0', async () => Promise.reject(Object.assign(new Error('refused'), { code: 500 })))
+    expect(currentUpdate().phase).toBe('failed')
+    // The release not read yet: it stays.
+    await settleUpdateRow(reported, null, serves)
+    expect(currentUpdate().phase).toBe('failed')
+    // Another dashboard on screen: its report says nothing of this row.
+    setDashboardProfilesHost('https://h.example')
+    await settleUpdateRow(reported, '0.2.0', serves)
+    expect(currentUpdate().phase).toBe('failed')
+    setDashboardProfilesHost('https://g.example')
+    await settleUpdateRow(reported, '0.2.0', serves)
+    expect(currentUpdate()).toEqual({ phase: 'updated', version: '0.2.0' })
   })
 })
 

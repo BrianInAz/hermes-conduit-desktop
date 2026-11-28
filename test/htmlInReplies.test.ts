@@ -245,6 +245,41 @@ describe('text tags in a reply', () => {
     expect(html.indexOf('After.')).toBeGreaterThan(html.lastIndexOf('</details>'))
   })
 
+  it('reads raw text the way a page reads it, edge cases and all (hermes-conduit#3467)', () => {
+    // A close split over lines still ends the script; only its own name closes it.
+    expect(commentLines(['<script>', 'x', '</script', '>', '<details>', '</details>'])).toEqual([false, true, true, false, false, false])
+    expect(commentLines(['<script>', '</scripts>', '</details>', '</script>'])).toEqual([false, true, true, false])
+    // Prose or a quote's `>` before a tag isn't a tag, nor a `>` inside an attribute's quotes.
+    expect(commentLines(['x > <script>', '<!-- note', '</details>', '-->'])).toEqual([false, false, true, false])
+    expect(commentLines(['> <script>', '<!-- note', '</details>', '-->'])).toEqual([false, false, true, false])
+    expect(commentLines(['<div title="> <script>"> <!-- note', '</details>', '-->'])).toEqual([false, true, false])
+    // A code span naming `</script>` on a later line doesn't end it, as on the opening line.
+    expect(commentLines(['<script>', '`</script>` in a span', '</details>', '</script>'])).toEqual([false, true, true, false])
+    // A `<!--` in a fold's attribute opens no comment.
+    expect(commentLines(['<details title="<!--">', '<summary>S</summary>', 'Body', '</details>', 'After.'])).toEqual([false, false, false, false, false])
+    // What looks like a tag inside a textarea's text keeps its quotes: its close still closes (hermes-conduit#3479 review).
+    expect(commentLines(['<details>', '<textarea><span title="</textarea>">', '</details>', 'After.'])).toEqual([false, false, false, false])
+    // A page's raw text closes only on its own name too.
+    expect(pageAt(['<div><script>', 'if (a </scripts> b) {}', '</script></div>', 'After.'], 0).end).toBe(3)
+  })
+
+  it('draws a fold whose body opens a title with a close on its line, and one after a custom element', () => {
+    // A `</details>` on a title's own opening line is the title's text: the fold runs to the real close.
+    const title = draw('<details>\n<summary>S</summary>\n<title> x </details>\n</title>\n</details>\n\nAfter.')
+    expect(title).toContain('reply-fold')
+    expect(title.indexOf('After.')).toBeGreaterThan(title.lastIndexOf('</details>'))
+    // `<title-card>` is an ordinary element (hermes-conduit#3465 review): the fold after it still folds.
+    const custom = draw('<title-card>x</title-card>\n\n<details>\n<summary>S</summary>\nbody\n</details>\n\nAfter.')
+    expect(custom).toContain('<details class="reply-fold"><summary>S</summary>')
+    expect(custom.indexOf('After.')).toBeGreaterThan(custom.lastIndexOf('</details>'))
+    // A fold whose own tag holds `<!--` folds too.
+    expect(draw('<details title="<!--">\n<summary>S</summary>\nBody\n</details>\n\nAfter.')).toContain('reply-fold')
+    // A script right after a comment is still a page's script: a `</details>` in it closes nothing (desktop#776 review).
+    const afterComment = draw('<details><summary>S</summary><!-- note --><script>const t = "</details>"</script>\nMore.\n</details>\n\nAfter.')
+    expect(afterComment).toContain('reply-fold')
+    expect(afterComment.indexOf('After.')).toBeGreaterThan(afterComment.lastIndexOf('</details>'))
+  })
+
   it('reads no summary from a </summary> inside the details tag (hermes-conduit#3349)', () => {
     expect(draw('<details title=</summary>> x\n\nAfter.')).not.toContain('reply-fold')
   })
