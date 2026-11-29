@@ -71,11 +71,15 @@ export function readOver(state: TranscriptState): boolean {
  * that began it to none (its gateway sends no `user.message`), so the chat
  * showed Hermes working, and then the reply, under no message. Hermes
  * stores the message before the turn's first model call, so the chat reads
- * its newest stored page (longChat.ts newestRows) a moment after the start, and again while the
+ * its newest stored rows (`ELSEWHERE_ROWS` of them) a moment after the start, and again while the
  * message isn't stored yet, and draws it where the turn began.
  */
 
-/** When after the start the stored rows are read, while the message isn't stored yet. */
+/**
+ * The waits before each read, the first from the start and each next from the read before (reads at
+ * about 0.7, 2.2 and 5.2 s), while the message isn't stored yet. One not drawn by the last, or by the
+ * turn's end, is read with the chat once the turn ends.
+ */
 export const ELSEWHERE_READS_MS = [700, 1_500, 3_000]
 
 /** Whether a turn starting now is another app's: nothing this window sent is on its way, held or named to start. */
@@ -133,3 +137,16 @@ export function drawFromElsewhere(state: TranscriptState, item: UserItem, tip: n
   return { ...state, items: [...state.items.slice(0, at), item, ...state.items.slice(at)], turnFrom }
 }
 
+
+/** How many of the chat's newest stored rows are read for the message. */
+export const ELSEWHERE_ROWS = 20
+
+/** The chat's newest stored rows, oldest first, for the message of a turn another app started. */
+export async function rowsForElsewhere(http: Http, storedId: string, profile?: string): Promise<HistoryRow[]> {
+  const scope = profile && profile !== 'default' ? `&profile=${encodeURIComponent(profile)}` : ''
+  const answer = (await http(
+    'GET',
+    `/api/sessions/${encodeURIComponent(storedId)}/messages?order=latest&limit=${ELSEWHERE_ROWS}&include_compacted=true&inline_images=false${scope}`
+  )) as { messages?: unknown } | null
+  return Array.isArray(answer?.messages) ? (answer.messages as HistoryRow[]).map(storedRow) : []
+}

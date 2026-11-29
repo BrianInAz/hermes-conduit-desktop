@@ -69,7 +69,7 @@ import { discardTurnSurface, reportTurnSurface } from './turnSurface'
 import { readsRepliesAloud } from './readAloud'
 import { dashboardProfilePath } from './dashboardProfile'
 import { authorityModelPick } from './chatActions'
-import { isResumeTooLong, LONG_CHAT_PAGE, LONG_CHAT_PAGES, mergedOlderAt, newestPageItems, newestPages, newestRows, olderRows, rowsSince, rowsStandIn, settleRunning } from './longChat'
+import { isResumeTooLong, LONG_CHAT_PAGE, LONG_CHAT_PAGES, mergedOlderAt, newestPageItems, newestPages, olderRows, rowsSince, rowsStandIn, settleRunning } from './longChat'
 import { knownChatLength, noteChatLength } from './chatLength'
 import { sendIntoRunningTurn } from './busyMode'
 import { turnControl } from './turnControl'
@@ -83,6 +83,7 @@ import {
   messageStartingTurn,
   newestRowId,
   readOver,
+  rowsForElsewhere,
   startsElsewhere,
   tipOf
 } from './chatCatchUp'
@@ -985,14 +986,22 @@ export function useChat(storedId: string | null, profile: string | undefined, se
     const live = liveId.current
     if (!stored || !live) return
     const ticket = ++elsewhereRead.current
-    const current = () =>
-      ticket === elsewhereRead.current && liveId.current === live && chatRef.current.storedId === stored && transcriptRef.current.running
+    const sameChat = () => ticket === elsewhereRead.current && liveId.current === live && chatRef.current.storedId === stored
+    // Not drawn while the turn ran (it ended first, or its message never showed in time): the turn's
+    // end must read the chat again rather than adopt its rows unread, so the message still comes in.
+    const readAtEnd = () => {
+      gapPending.current = true
+      // The turn's own end may have passed already: read now (catchUp waits out a chat still busy).
+      if (!transcriptRef.current.running) void catchUp()
+    }
     void (async () => {
       for (const wait of ELSEWHERE_READS_MS) {
         await new Promise(resolve => setTimeout(resolve, wait))
-        if (!current()) return
-        const rows = await newestRows((method, path) => gateway.http(method, path), stored, profile, () => true).catch(() => null)
-        if (!current()) return
+        if (!sameChat()) return
+        if (!transcriptRef.current.running) return readAtEnd()
+        const rows = await rowsForElsewhere((method, path) => gateway.http(method, path), stored, profile).catch(() => null)
+        if (!sameChat()) return
+        if (!transcriptRef.current.running) return readAtEnd()
         const item = rows && messageStartingTurn(rows)
         if (!item) continue
         const next = drawFromElsewhere(transcriptRef.current, item, drawnTip.current)
@@ -1000,6 +1009,7 @@ export function useChat(storedId: string | null, profile: string | undefined, se
         if (next !== 'shown') dispatch({ type: 'fromElsewhere', item, tip: drawnTip.current })
         return
       }
+      if (sameChat()) readAtEnd()
     })()
   }
 
