@@ -367,3 +367,28 @@ describe('WorkPanel right-click context menu', () => {
     expect(cardByRef('W37').querySelector('[role="alert"]')?.textContent).toContain('Clipboard unavailable')
   })
 })
+
+describe('WorkPanel activity preview', () => {
+  const long = 'pnpm exec vitest run ' + 'test/a-very-long-path-segment/'.repeat(12) + 'spec.test.ts'
+
+  it('keeps a long activity to one titled line on the card and shows it whole in Details', async () => {
+    const row = snapshot.items.find(i => i.ref === 'W37')!
+    await renderPanel({ snapshot: { ...snapshot, items: [{ ...row, step: long }] } })
+    const card = cardByRef('W37')
+    const preview = card.querySelector<HTMLElement>('.work-card-activity')!
+    expect(preview.textContent).toBe(long)
+    expect(preview.title).toBe(long)
+    expect(card.querySelector('.work-activity-full')).toBeNull()
+    act(() => card.querySelector<HTMLButtonElement>('.work-card-more')!.click())
+    expect(card.querySelector('.work-activity-full')?.textContent).toBe(long)
+  })
+
+  it("doesn't repeat the activity in Details when it is the checklist's step", async () => {
+    const row = snapshot.items.find(i => i.ref === 'W37')!
+    await renderPanel({ snapshot: { ...snapshot, items: [{ ...row, checklist: [{ text: long, state: 'doing' as const }] }] } })
+    const card = cardByRef('W37')
+    act(() => card.querySelector<HTMLButtonElement>('.work-card-more')!.click())
+    expect(card.querySelector('.work-activity-full')).toBeNull()
+    expect(card.querySelector('.work-checklist')?.textContent).toContain(long)
+  })
+})

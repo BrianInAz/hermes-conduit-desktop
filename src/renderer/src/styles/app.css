@@ -998,9 +998,14 @@ a:hover {
 
 /* Composer ----------------------------------------------------------- */
 
+:root {
+  --composer-max-width: 780px;
+  --composer-inline-padding: 24px;
+}
+
 .composer-wrap {
   flex: none;
-  padding: 10px 24px 20px;
+  padding: 10px var(--composer-inline-padding) 20px;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -1008,7 +1013,7 @@ a:hover {
 
 .composer {
   width: 100%;
-  max-width: 780px;
+  max-width: var(--composer-max-width);
   border-radius: var(--radius-composer);
   background: var(--composer);
   border: 1px solid var(--line-strong);
@@ -4692,6 +4697,7 @@ html[data-window='quick'] body {
   font-size: 12px;
   line-height: 16px;
   color: var(--text-2);
+  overflow-wrap: anywhere;
   display: -webkit-box;
   -webkit-line-clamp: 3;
   -webkit-box-orient: vertical;
@@ -6679,7 +6685,19 @@ code.file-link:hover {
   font-size: 13px;
 }
 
-/* Edit Bot */
+/* New Bot and Edit Bot */
+/* Beside the Bots list, .settings' percentage padding is taken from the whole row, list included, and
+   squeezed the form; center the page's usual 880 px column within the editor's own pane instead. */
+.bot-editor {
+  padding-inline: 48px;
+}
+
+.bot-editor > .pset {
+  width: 100%;
+  max-width: 880px;
+  margin-inline: auto;
+}
+
 .bot-editor-picture {
   display: flex;
   align-items: center;
@@ -6769,6 +6787,7 @@ code.file-link:hover {
 }
 
 .work-body {
+  container: work-body / inline-size;
   flex: 1;
   min-height: 0;
   overflow-y: auto;
@@ -6895,8 +6914,32 @@ code.file-link:hover {
   min-height: 22px;
 }
 
-.work-card-line > :not(.status-chip) {
+/* Reclaim space from the gaps, not the controls, when the sidebar is narrow. */
+@container work-body (max-width: 320px) {
+  .work-card:not(.work-question) {
+    padding-inline: 10px;
+  }
+
+  .work-card-top {
+    gap: 6px;
+  }
+
+  .work-card-line {
+    gap: 4px;
+  }
+}
+
+.work-card-line > :not(.work-card-activity, .status-chip) {
   flex: none;
+}
+
+/* Size the activity preview from the room left by the ref, pin and status chip. */
+.work-card-activity {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .work-card-line .meta svg {
@@ -6931,6 +6974,7 @@ code.file-link:hover {
 .work-checklist {
   margin: 0;
   padding-left: 18px;
+  overflow-wrap: anywhere;
 }
 
 .work-checklist .step-done {
@@ -9937,7 +9981,9 @@ a.ask-btn[aria-disabled='true'] {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  margin: 0 16px 6px;
+  width: calc(100% - 2 * var(--composer-inline-padding));
+  max-width: var(--composer-max-width);
+  margin: 0 auto 6px;
   max-height: 40vh;
   overflow-y: auto;
 }
@@ -9951,20 +9997,24 @@ a.ask-btn[aria-disabled='true'] {
 .queue-row {
   display: flex;
   align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
   gap: 10px;
 }
 .queue-row.editing {
   flex-direction: column;
   align-items: stretch;
+  flex-wrap: nowrap;
 }
 .queue-row-text {
-  flex: 1;
+  flex: 1 1 12rem;
   min-width: 0;
   display: flex;
   flex-direction: column;
 }
 .queue-text {
   overflow: hidden;
+  overflow-wrap: anywhere;
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
@@ -12854,6 +12904,11 @@ button.ghost:disabled {
 /* The opened card's details: a box for the chevron's aria-controls, laid out as the card's own rows. */
 .work-details {
   display: contents;
+}
+
+.work-activity-full {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 /* A question the bot asked in this chat that waits past its turn, over the transcript (the phone's ChatAskedQuestionBar). */
