@@ -4,11 +4,13 @@ const assert = require('node:assert/strict')
 const { mkdtempSync, rmSync } = require('node:fs')
 const { writeFile } = require('node:fs/promises')
 const { tmpdir } = require('node:os')
-const { join } = require('node:path')
+const { join, resolve } = require('node:path')
 const { setTimeout: delay } = require('node:timers/promises')
 const { app, BrowserWindow, nativeTheme } = require('electron')
-const args = process.argv.slice(2)
-if (args.length && (args.length !== 1 || args[0] !== '--screenshot')) {
+// Electron may leave launcher flags before the script in argv.
+const scriptIndex = process.argv.findIndex(arg => resolve(arg) === __filename)
+const args = process.argv.slice(scriptIndex + 1)
+if (scriptIndex === -1 || (args.length !== 0 && (args.length !== 1 || args[0] !== '--screenshot'))) {
   console.error('Usage: electron test/workCommandLayout.cjs [--screenshot]')
   process.exit(2)
 }
@@ -227,6 +229,7 @@ async function run() {
     !document.getElementById('work-details-W21')`), 'collapsed work details')
   await click('button[data-work-ref="W21"]')
   await waitFor(() => evaluate(`window.layoutChatOpens.some(request => request.storedId === 'layout-long' && request.workstream)`), 'workstream chat request from card head')
+  console.log('Work card layout and interaction assertions passed')
 }
 
 function finish(code) {
