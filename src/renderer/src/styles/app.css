@@ -998,9 +998,14 @@ a:hover {
 
 /* Composer ----------------------------------------------------------- */
 
+:root {
+  --composer-max-width: 780px;
+  --composer-inline-padding: 24px;
+}
+
 .composer-wrap {
   flex: none;
-  padding: 10px 24px 20px;
+  padding: 10px var(--composer-inline-padding) 20px;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -1008,7 +1013,7 @@ a:hover {
 
 .composer {
   width: 100%;
-  max-width: 780px;
+  max-width: var(--composer-max-width);
   border-radius: var(--radius-composer);
   background: var(--composer);
   border: 1px solid var(--line-strong);
@@ -9937,7 +9942,9 @@ a.ask-btn[aria-disabled='true'] {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  margin: 0 16px 6px;
+  width: calc(100% - 2 * var(--composer-inline-padding));
+  max-width: var(--composer-max-width);
+  margin: 0 auto 6px;
   max-height: 40vh;
   overflow-y: auto;
 }
@@ -9951,20 +9958,24 @@ a.ask-btn[aria-disabled='true'] {
 .queue-row {
   display: flex;
   align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
   gap: 10px;
 }
 .queue-row.editing {
   flex-direction: column;
   align-items: stretch;
+  flex-wrap: nowrap;
 }
 .queue-row-text {
-  flex: 1;
+  flex: 1 1 12rem;
   min-width: 0;
   display: flex;
   flex-direction: column;
 }
 .queue-text {
   overflow: hidden;
+  overflow-wrap: anywhere;
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
