@@ -6685,15 +6685,16 @@ code.file-link:hover {
   font-size: 13px;
 }
 
-/* Edit Bot */
-.edit-bot {
+/* New Bot and Edit Bot */
+/* Beside the Bots list, .settings' percentage padding is taken from the whole row, list included, and
+   squeezed the form; center the page's usual 880 px column within the editor's own pane instead. */
+.bot-editor {
   padding-inline: 48px;
 }
 
-/* Center within the editor pane, not the width that also includes the Bots sidebar. */
-.edit-bot > .pset {
+.bot-editor > .pset {
   width: 100%;
-  max-width: 1160px;
+  max-width: 880px;
   margin-inline: auto;
 }
 
