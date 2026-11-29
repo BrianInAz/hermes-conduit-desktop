@@ -14,7 +14,7 @@ import { connectionFrom, connectionOwner, type ConnectionCard } from './connecti
 import { isRuntimeGone } from './runtimeGone'
 import { gateway, GatewayError } from '../gateway'
 import { forgetTranscripts, keepTranscript, keptOlderAt, keptTranscript, keyOf } from './transcriptCache'
-import { addChatNote, chatNotes, rememberChatNotes, withChatNotes } from './chatNotes'
+import { addChatNote, chatNotes, rememberChatNotes, withChatNotes, withoutResetReceipts } from './chatNotes'
 import { TranscriptStore } from './transcriptStore'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { contextFromUsage, parseBreakdown, type ContextWindow } from './context'
@@ -567,7 +567,7 @@ export function useChat(storedId: string | null, profile: string | undefined, se
   /** Leaving a chat keeps its transcript for coming back, and its notes for every read after (chatNotes.ts). */
   const leaveChat = (id: string) => {
     rememberChatNotes(keyOf(id, profile, host), transcriptRef.current)
-    keepTranscript(id, profile, transcriptRef.current, host, olderNow.current)
+    keepTranscript(id, profile, withoutResetReceipts(transcriptRef.current), host, olderNow.current)
   }
 
   // Resume when the chat (or the connection) changes.

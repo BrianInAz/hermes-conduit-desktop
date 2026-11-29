@@ -9,6 +9,7 @@
  * (transcriptCache's keyOf), across launches.
  */
 import type { OutputItem, TranscriptItem, TranscriptState } from './transcript'
+import { isResetCommand } from './slash'
 
 export interface ChatNote {
   /** The note's item key, unique across launches (`note-…`). */
@@ -101,6 +102,19 @@ function save(kept: Kept, chat: string): void {
 
 const isRow = (item: TranscriptItem) => item.key.startsWith('row-')
 
+// Output labeled with a reset command is the Bot Chat's immediate explanation:
+// other chats navigate away, and the compaction result itself is labeled /compress.
+// Don't replay the explanation as transcript history, including older saved copies.
+function isResetReceipt(item: { command?: string }): boolean {
+  return item.command !== undefined && isResetCommand(item.command)
+}
+
+/** Leave immediate command receipts out of the in-memory transcript used on reopen. */
+export function withoutResetReceipts(state: TranscriptState): TranscriptState {
+  const items = state.items.filter(item => item.kind !== 'output' || !isResetReceipt(item))
+  return items.length === state.items.length ? state : { ...state, items }
+}
+
 /**
  * The output items `state` draws, each with the stored row it follows. One
  * drawn after a message Hermes hadn't stored yet (a live turn's, under its
@@ -112,6 +126,7 @@ function notesIn(state: TranscriptState): ChatNote[] {
   let pastStored = false
   for (const item of state.items) {
     if (item.kind === 'output') {
+      if (isResetReceipt(item)) continue
       const place = pastStored ? {} : { after }
       found.push({ key: item.key, ...place, ...(item.command ? { command: item.command } : {}), text: item.text, format: item.format })
     } else if (isRow(item)) {
@@ -139,6 +154,7 @@ export function rememberChatNotes(chat: string, state: TranscriptState): void {
 
 /** A note for a chat that isn't on screen any more (a command that ended after the chat was left). */
 export function addChatNote(chat: string, note: Omit<ChatNote, 'key' | 'after'>): void {
+  if (isResetReceipt(note)) return
   const store = load()
   store.notes.set(chat, [...(store.notes.get(chat) ?? []), { key: newNoteKey(), ...note }])
   save(store, chat)
@@ -162,7 +178,7 @@ export function newNoteKey(): string {
 export function withChatNotes(state: TranscriptState, kept: readonly ChatNote[]): TranscriptState {
   if (!kept.length) return state
   const drawn = new Set(state.items.map(item => item.key))
-  const missing = kept.filter(note => !drawn.has(note.key))
+  const missing = kept.filter(note => !drawn.has(note.key) && !isResetReceipt(note))
   if (!missing.length) return state
   const at = new Map<string, number>()
   state.items.forEach((item, index) => at.set(item.key, index))
