@@ -7,11 +7,34 @@
 import type { HotkeyName } from './ipc'
 
 /**
- * Each global shortcut until another is picked: Quick Ask's is Option+Space
- * on the Mac; the two Live call ones are off until the user picks keys, as no
- * keys are free on every computer.
+ * Each global shortcut until another is picked. Quick Ask's is Ctrl+Alt+Space
+ * on Windows and Linux, where Alt+Space opens the window's system menu that
+ * screen reader users and keyboard users reach for (fastfinge on Reddit,
+ * Eric, 2026-11-29), and Option+Space on the Mac, where Ctrl+Option+Space is
+ * VoiceOver's own press. The two Live call ones are off until the user picks
+ * keys, as no keys are free on every computer. Keys picked in Settings are
+ * stored and kept; only a shortcut never changed follows the default.
  */
-export const DEFAULT_HOTKEYS: Record<HotkeyName, string | null> = { quickAsk: 'Alt+Space', liveCall: null, liveCallHere: null }
+export function defaultHotkey(which: HotkeyName, platform: string): string | null {
+  if (which !== 'quickAsk') return null
+  return platform === 'darwin' ? 'Alt+Space' : 'Ctrl+Alt+Space'
+}
+
+/**
+ * A global shortcut's keys from what Settings stored: the keys picked, null
+ * when it was turned off, else its default for this system, unless another
+ * shortcut's picked keys are that default. Picked keys win: someone who gave
+ * the Live call Ctrl+Alt+Space while Quick Ask's default was Alt+Space keeps
+ * them, and Quick Ask waits for keys of its own rather than taking them.
+ */
+export function storedHotkey(which: HotkeyName, stored: Partial<Record<HotkeyName, unknown>>, platform: string): string | null {
+  const own = stored[which]
+  if (own === false) return null
+  if (validAccelerator(own)) return own
+  const fallback = defaultHotkey(which, platform)
+  const picked = (Object.keys(stored) as HotkeyName[]).some(other => other !== which && stored[other] === fallback)
+  return picked ? null : fallback
+}
 
 const MODIFIERS = ['Ctrl', 'Alt', 'Shift', 'Cmd', 'Super'] as const
 

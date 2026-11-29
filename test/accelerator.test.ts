@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { acceleratorFromEvent, acceleratorLabel, validAccelerator } from '../src/shared/accelerator'
+import { acceleratorFromEvent, acceleratorLabel, defaultHotkey, storedHotkey, validAccelerator } from '../src/shared/accelerator'
 
 const press = (key: string, code: string, mods: Partial<Record<'ctrlKey' | 'altKey' | 'shiftKey' | 'metaKey', boolean>> = {}) => ({
   key,
@@ -64,5 +64,35 @@ describe('acceleratorLabel', () => {
     expect(acceleratorLabel('Super+H', 'win32')).toBe('Win+H')
     expect(acceleratorLabel('Super+H', 'linux')).toBe('Super+H')
     expect(acceleratorLabel('Ctrl+Return', 'win32')).toBe('Ctrl+Enter')
+  })
+})
+
+describe('defaultHotkey', () => {
+  it("leaves Alt+Space to the window's system menu on Windows and Linux, and VoiceOver's keys alone on the Mac", () => {
+    expect(defaultHotkey('quickAsk', 'win32')).toBe('Ctrl+Alt+Space')
+    expect(defaultHotkey('quickAsk', 'linux')).toBe('Ctrl+Alt+Space')
+    expect(defaultHotkey('quickAsk', 'darwin')).toBe('Alt+Space')
+  })
+
+  it('keeps the Live call keys off until picked', () => {
+    for (const platform of ['win32', 'linux', 'darwin']) {
+      expect(defaultHotkey('liveCall', platform)).toBeNull()
+      expect(defaultHotkey('liveCallHere', platform)).toBeNull()
+    }
+  })
+})
+
+describe('storedHotkey', () => {
+  it('keeps keys picked in Settings and a shortcut turned off', () => {
+    expect(storedHotkey('quickAsk', { quickAsk: 'Alt+Space' }, 'win32')).toBe('Alt+Space')
+    expect(storedHotkey('quickAsk', { quickAsk: false }, 'win32')).toBeNull()
+    expect(storedHotkey('quickAsk', {}, 'win32')).toBe('Ctrl+Alt+Space')
+  })
+
+  it("leaves the new default to a Live call that picked those keys first", () => {
+    const stored = { liveCall: 'Ctrl+Alt+Space' }
+    expect(storedHotkey('quickAsk', stored, 'win32')).toBeNull()
+    expect(storedHotkey('liveCall', stored, 'win32')).toBe('Ctrl+Alt+Space')
+    expect(storedHotkey('quickAsk', stored, 'darwin')).toBe('Alt+Space')
   })
 })
