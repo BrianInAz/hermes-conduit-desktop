@@ -18,6 +18,11 @@ describe('live tool titles', () => {
     expect(start({ tool_id: 'a', name: 'terminal', tool_name: 'ignored' }).title).toBe('Running a command')
     expect(start({ tool_id: 'b', name: ' ', tool_name: 'read_file' }).title).toBe('Reading a file')
     expect(start({ tool_id: 'c' }).title).toBe('Tool…')
+    expect(start({ tool_id: 'c', tool_name: '  ' }).title).toBe('Tool…')
+    expect(start({ tool_id: 'c', name: 'tool', tool_name: 'terminal' }).title).toBe('Tool…')
+    const padded = start({ tool_id: 'd', name: ' terminal ', tool_name: 'read_file' })
+    expect(padded.item.name).toBe(' terminal ')
+    expect(padded.title).toBe('Terminal…')
   })
 
   it('does not add a legacy input or result to the displayed details', () => {

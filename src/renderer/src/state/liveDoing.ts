@@ -25,7 +25,8 @@ export function toolTitle(name: string, done: boolean): string {
 
 /** A legacy alias may supply the title, never the dispatch/board identity. */
 export function toolItemTitle(item: ToolItem): string {
-  return toolTitle(item.name === 'tool' ? item.legacyTitleName ?? item.name : item.name, item.status === 'done')
+  const canUseLegacyTitle = item.name === 'tool' || !item.name.trim()
+  return toolTitle(canUseLegacyTitle ? item.legacyTitleName ?? item.name : item.name, item.status === 'done')
 }
 
 /**

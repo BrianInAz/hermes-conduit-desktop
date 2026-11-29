@@ -691,13 +691,14 @@ export function applyEvent(state: TranscriptState, event: { type: string; payloa
     }
     case 'tool.start': {
       const toolId = str(payload.tool_id) ?? nextKey('tool')
-      const name = str(payload.name)?.trim()
-      const legacyTitleName = !name ? str(payload.tool_name)?.trim() : undefined
+      const name = str(payload.name)
+      // Keep the current name verbatim for tool routing and classification.
+      const legacyTitleName = !name?.trim() ? str(payload.tool_name)?.trim() : undefined
       const item: ToolItem = {
         kind: 'tool',
         key: `tool-${toolId}`,
         toolId,
-        name: name || 'tool',
+        name: name ?? 'tool',
         ...(legacyTitleName ? { legacyTitleName } : {}),
         context: str(payload.context) ?? str(payload.preview),
         status: 'running',
