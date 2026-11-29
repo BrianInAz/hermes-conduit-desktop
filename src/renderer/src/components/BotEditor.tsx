@@ -287,7 +287,7 @@ export function BotEditor({ bot, among = [], onClose, onSaved }: Props) {
   const color = keptColor(draft.color)
 
   return (
-    <main className="settings bot-editor">
+    <main className="settings bot-editor edit-bot">
       <div className="pset">
         <div className="pulse-head">
           <button className="staged-remove" aria-label={t('Back')} title={t('Back')} onClick={onClose}>
