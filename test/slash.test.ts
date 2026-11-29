@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { question } from '../src/renderer/src/state/stepSummaries'
 import {
+  botChatResetRefused,
   helpText,
   isResetCommand,
   looksLikeSlashCommand,
@@ -8,6 +9,7 @@ import {
   parseSlashCommand,
   parseSlashResult,
   sideAgentNote,
+  SEND_REFUSED,
   suggestCommands,
   wantsDispatch
 } from '../src/renderer/src/state/slash'
@@ -88,5 +90,15 @@ describe('a side agent’s answer', () => {
     const summary = applyEvent(emptyTranscript, { type: 'btw.complete', payload: { task_id: 't3', text: 'I first…', question: question('English', 18) } })
     expect(summary.items).toHaveLength(0)
     expect(addOutput(emptyTranscript, { command: '/version', text: 'v1', format: 'plain' }).items[0]).toMatchObject({ kind: 'output', command: '/version' })
+  })
+})
+
+describe('off-screen call send outcomes (issue 806)', () => {
+  it('shares one refusal rule for a bot chat reset with attachments', () => {
+    expect(botChatResetRefused(true, [{}], '/new')).toBe(true)
+    expect(botChatResetRefused(false, [{}], '/new')).toBe(false)
+    expect(botChatResetRefused(true, [], '/new')).toBe(false)
+    expect(botChatResetRefused(true, [{}], 'hello')).toBe(false)
+    expect(SEND_REFUSED).not.toBe(false)
   })
 })

@@ -125,7 +125,7 @@ import { keptQuiet } from './state/quietTurns'
 import { askerLine } from './state/presented'
 import type { StagedAttachment } from './state/attachments'
 import type { QuoteRequest } from './state/quote'
-import { isResetCommand, looksLikeSlashCommand } from './state/slash'
+import { botChatResetRefused, looksLikeSlashCommand, SEND_REFUSED } from './state/slash'
 import { UsagePage } from './components/UsagePage'
 import { ModelsPage } from './components/ModelsPage'
 import { HostActions } from './components/HostActions'
@@ -919,9 +919,11 @@ function Shell({
   // The call's sends while its chat is off screen keep what the composer's add: a tagged bot's note, and a bot
   // chat's refusal to reset with attachments. Slash commands still go as text there (a follow-up).
   const offScreenCallSend = async (text: string, attachments: StagedAttachment[], options: { takeOver?: boolean; spoken?: boolean }) => {
-    if (callTarget?.botChat && attachments.length && isResetCommand(text)) {
+    // The roster may load after the call starts: decide from today's bots, not the start's snapshot.
+    const botChat = callTarget?.botChat === true || !!callTarget?.id && !!roster.bots?.some(bot => bot.botChatId === callTarget.id)
+    if (botChatResetRefused(botChat, attachments, text)) {
       void tell(t('This bot chat never resets. Remove the attachments to compact it instead.'))
-      return false
+      return SEND_REFUSED
     }
     const liveId = callData.liveId
     const sent = await callData.send(withMentionNote(text, roster.bots, callTarget?.profile ?? 'default'), attachments, options)
@@ -1874,9 +1876,9 @@ function Shell({
       const startedDraft = selected.draft
       // A bot's one chat never resets: /new compacts it, and a compaction carries no attachments.
       const botChat = selected.botChat === true || !!openBotChat
-      if (botChat && attachments.length && isResetCommand(text)) {
+      if (botChatResetRefused(botChat, attachments, text)) {
         notice(t('This bot chat never resets. Remove the attachments to compact it instead.'), 'error')
-        return false
+        return SEND_REFUSED
       }
       if (looksLikeSlashCommand(text) && !attachments.length) {
         const outcome = await command(text, commands, { botChat })

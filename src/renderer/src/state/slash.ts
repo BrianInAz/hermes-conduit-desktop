@@ -166,3 +166,12 @@ export function helpText(commands: SlashCommand[]): string {
   })
   return `**${t('Slash commands')}**\n\n${lines.join('\n')}`
 }
+
+
+/** A send that already told the person why it refused: the call skips its generic failure line. */
+export const SEND_REFUSED = 'conduit:send-refused'
+
+/** A bot's one chat never resets away a picture: /new compacts it instead (issue 806). */
+export function botChatResetRefused(botChat: boolean, attachments: readonly unknown[], text: string): boolean {
+  return botChat && attachments.length > 0 && isResetCommand(text)
+}

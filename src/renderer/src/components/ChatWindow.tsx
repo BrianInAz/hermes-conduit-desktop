@@ -20,7 +20,7 @@ import { chatDraft } from '../state/composerDrafts'
 import { openElsewhereMessage, owner } from '../state/chatTakeover'
 import { mentionCandidates, withMentionNote, withoutMentionNote } from '../state/botMentions'
 import { clearExpired } from '../state/expiredQuestions'
-import { isResetCommand, looksLikeSlashCommand } from '../state/slash'
+import { botChatResetRefused, looksLikeSlashCommand, SEND_REFUSED } from '../state/slash'
 import { cleanTitle } from '../state/text'
 import { notificationsEnabled, requestNotification, turnNotification, TurnReplies, type NotificationSpec } from '../state/notifications'
 import { readMuted } from '../state/chatMute'
@@ -573,9 +573,9 @@ function WindowChat({ request, status }: { request: ChatWindowRequest; status: C
   const onSend = useCallback(
     async (text: string, attachments: StagedAttachment[] = [], options: { takeOver?: boolean; spoken?: boolean } = {}) => {
       // A bot's one chat never resets: /new compacts it, and a compaction carries no attachments.
-      if (botChat && attachments.length && isResetCommand(text)) {
+      if (botChatResetRefused(botChat, attachments, text)) {
         notice(t('This bot chat never resets. Remove the attachments to compact it instead.'), 'error')
-        return false
+        return SEND_REFUSED
       }
       if (looksLikeSlashCommand(text) && !attachments.length) {
         const outcome = await command(text, commands, { botChat })
