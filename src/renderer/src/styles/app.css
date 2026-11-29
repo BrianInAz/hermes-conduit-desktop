@@ -6686,6 +6686,17 @@ code.file-link:hover {
 }
 
 /* Edit Bot */
+.edit-bot {
+  padding-inline: 48px;
+}
+
+/* Center within the editor pane, not the width that also includes the Bots sidebar. */
+.edit-bot > .pset {
+  width: 100%;
+  max-width: 1160px;
+  margin-inline: auto;
+}
+
 .bot-editor-picture {
   display: flex;
   align-items: center;
