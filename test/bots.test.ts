@@ -48,9 +48,13 @@ describe('botsFromProfiles', () => {
     expect(bots.find(b => b.name === 'old')!.botChatId).toBeUndefined()
   })
 
-  it('names the unnamed default profile Hermes and keeps Markdown out of the last line', () => {
+  it('names the unnamed default profile Hermes and keeps Markdown out of the Bot Chat preview', () => {
     const [bot] = botsFromProfiles({
-      profiles: [profile({ name: 'default', last_session: { preview: 'It printed **hello** | a | b |' } })]
+      profiles: [profile({
+        name: 'default',
+        canonical_session: { id: 'chat', preview: 'It printed **hello** | a | b |' },
+        last_session: { id: 'other', preview: 'Unrelated newer reply' }
+      })]
     })
     expect(bot!.title).toBe('Hermes')
     expect(bot!.lastLine).toBe('It printed hello a b')
@@ -71,14 +75,36 @@ describe('botsFromProfiles', () => {
     expect(titles).toEqual(['Lady Ayaka', 'Barbara', 'Coder', 'Hermes', 'Hermes', 'Paimon'])
   })
 
-  it('skips a system or scheduled-job note for the last line, falling back to the newest chat', () => {
+  it.each([
+    ['missing', undefined, 'cron', 'Greenhouse cron finished.'],
+    ['whitespace', '   ', 'work', 'Workstream draft is ready.'],
+    ['system', '[System: changed model]', 'other', 'A separate chat replied.'],
+    ['scheduled job', '[Cron job "Audit" report] all good', 'cron', 'Greenhouse cron finished.'],
+    ['intentional silence', '[SILENT]', 'work', 'Workstream draft is ready.']
+  ])('never borrows another session preview when the Bot Chat preview is %s', (_case, preview, otherId, otherPreview) => {
+    const [bot] = botsFromProfiles({
+      profiles: [profile({
+        canonical_session: { id: 'root', resolved_id: 'tip', preview, last_active: 100 },
+        last_session: { id: otherId, preview: otherPreview, last_active: 200 }
+      })]
+    })
+    expect(bot).toMatchObject({ botChatId: 'tip', lastActive: 100_000 })
+    expect(bot!.lastLine).toBeUndefined()
+  })
+
+  it('has no unrelated preview when the tile would start a new Bot Chat', () => {
+    const [bot] = botsFromProfiles({
+      profiles: [profile({ canonical_session: null, last_session: { id: 'other', preview: 'Other chat', last_active: 200 } })]
+    })
+    expect(bot!.botChatId).toBeUndefined()
+    expect(bot!.lastActive).toBe(200_000)
+    expect(bot!.lastLine).toBeUndefined()
+  })
+
+  it('filters system and scheduled-job notes without changing ordinary preview text', () => {
     expect(lastLineOf('[System: The active model for this chat has changed to x')).toBeUndefined()
     expect(lastLineOf('[Cron job "Audit" report] all good')).toBeUndefined()
     expect(lastLineOf('Model is qwen3.8-flash-iq3_xs, _really_')).toBe('Model is qwen3.8-flash-iq3_xs, really')
-    const [bot] = botsFromProfiles({
-      profiles: [profile({ canonical_session: { preview: '[System: changed model' }, last_session: { preview: 'Inbox is clear' } })]
-    })
-    expect(bot!.lastLine).toBe('Inbox is clear')
   })
 
   it('answers nothing for an odd body', () => {
