@@ -27,7 +27,7 @@ export interface Bot {
   face: number
   /** The profile's Bot Chat, its one long-running chat, when it has one. */
   botChatId?: string
-  /** Its newest chat's last line and time. */
+  /** A preview of the Bot Chat the tile opens, if available. */
   lastLine?: string
   lastActive?: number
   /** `ui_meta['hermes-bots']` as Hermes keeps it, carried whole into a write. */
@@ -104,7 +104,7 @@ export function rosterFromProfiles(body: unknown): Roster {
       hasAvatar: row.has_avatar === true,
       face: 0,
       botChatId: str(canonical?.resolved_id) ?? str(canonical?.id),
-      lastLine: lastLineOf(str(canonical?.preview)) ?? lastLineOf(str(last?.preview)),
+      lastLine: lastLineOf(str(canonical?.preview)),
       lastActive: toMillis(source?.last_active) ?? toMillis(last?.last_active),
       meta,
       category: categoryOf(meta),
