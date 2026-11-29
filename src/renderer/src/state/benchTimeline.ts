@@ -11,7 +11,7 @@
  * Kept free of React so it's tested on its own.
  */
 import { t } from '../../../shared/i18n'
-import { toolTitle } from './liveDoing'
+import { toolItemTitle } from './liveDoing'
 import { isPlanTool } from './plan'
 import { SHOW_TOOL } from './boards'
 import type { ToolItem, TranscriptItem } from './transcript'
@@ -84,7 +84,7 @@ function toolStep(item: ToolItem): TimelineStep | null {
   if (item.board || item.name.toLowerCase() === SHOW_TOOL || isPlanTool(item.name)) return null
   const name = item.name.toLowerCase()
   const fields = toolFields(item.args)
-  const base = { key: item.key, at: item.at, running: item.status === 'running', title: toolTitle(item.name, item.status === 'done') }
+  const base = { key: item.key, at: item.at, running: item.status === 'running', title: toolItemTitle(item) }
   if (COMMANDS.has(name)) {
     const command = text(fields.command) ?? text(fields.code) ?? text(item.context)
     return { ...base, kind: 'command', detail: command, ...(item.status === 'done' ? commandAnswer(item.result) : {}) }

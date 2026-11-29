@@ -1,6 +1,6 @@
 import { t } from '../../../shared/i18n'
 import type { OrbState } from '../vendor/thinking-orbs/engine.js'
-import type { TranscriptItem } from './transcript'
+import type { ToolItem, TranscriptItem } from './transcript'
 
 /** "terminal" → "Ran a command", the way the phone names its tool steps. */
 export function toolTitle(name: string, done: boolean): string {
@@ -24,16 +24,21 @@ export function toolTitle(name: string, done: boolean): string {
   return done ? words.charAt(0).toUpperCase() + words.slice(1) : `${words.charAt(0).toUpperCase()}${words.slice(1)}…`
 }
 
+/** A legacy alias may supply the title, never the dispatch/board identity. */
+export function toolItemTitle(item: ToolItem): string {
+  const name = item.name.trim() ? item.name : 'tool'
+  return toolTitle(name === 'tool' ? item.legacyTitleName ?? name : name, item.status === 'done')
+}
+
 /**
- * What a reply that's answering now is doing, for its bot's line in the Bots list (Eric, 2026-11-26):
- * the step it's running ("Running a command"), or Thinking… while it reasons; null otherwise, so the
- * line says Working rather than the chat's last message.
+ * The newest running step or thought, for the bot's line in the Bots list.
+ * Null lets the line say Working rather than showing the chat's last message.
  */
 export function liveDoing(items: readonly TranscriptItem[]): string | null {
   for (let i = items.length - 1; i >= 0; i--) {
     const item = items[i]!
     if (item.kind === 'user') return null
-    if (item.kind === 'tool' && item.status === 'running' && !item.board) return toolTitle(item.name, false)
+    if (item.kind === 'tool' && item.status === 'running' && !item.board) return toolItemTitle(item)
     if (item.kind === 'thinking' && item.streaming) return t('Thinking…')
     if (item.kind === 'assistant' && item.streaming) return null
   }
