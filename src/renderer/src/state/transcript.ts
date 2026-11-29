@@ -120,6 +120,8 @@ export interface ToolItem {
   key: string
   toolId: string
   name: string
+  /** Only a title: legacy metadata cannot enable special handling of tool details. */
+  legacyTitleName?: string
   context?: string
   summary?: string
   status: 'running' | 'done'
@@ -689,11 +691,14 @@ export function applyEvent(state: TranscriptState, event: { type: string; payloa
     }
     case 'tool.start': {
       const toolId = str(payload.tool_id) ?? nextKey('tool')
+      const name = str(payload.name)?.trim()
+      const legacyTitleName = !name ? str(payload.tool_name)?.trim() : undefined
       const item: ToolItem = {
         kind: 'tool',
         key: `tool-${toolId}`,
         toolId,
-        name: str(payload.name) ?? 'tool',
+        name: name || 'tool',
+        ...(legacyTitleName ? { legacyTitleName } : {}),
         context: str(payload.context) ?? str(payload.preview),
         status: 'running',
         at: Date.now()

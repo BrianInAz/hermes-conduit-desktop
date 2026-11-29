@@ -29,7 +29,7 @@ import { blockquote, copyableReply, excerpt, parseReplyEnvelope, sameQuotedText,
 import { BoardFollowUps, BoardView } from './BoardView'
 import { placeBoards, sameBoards, type PlacedBoard } from '../state/boards'
 import { DEFAULT_DISPLAY, type ChatDisplay } from '../state/display'
-import { toolTitle } from '../state/liveDoing'
+import { toolItemTitle } from '../state/liveDoing'
 import { readAloud, stopReading, useReadingKey } from '../state/readAloud'
 import { VOICE_FILE_PREFIX, parseVoiceMessage } from '../state/voice'
 import { foldRuns, isStep, span, spanText, type Row } from '../state/runs'
@@ -934,7 +934,7 @@ const Item = memo(function Item({
           </span>
           <span className="card-body">
             <span className="card-title">
-              {sentTo ? (done ? t('Messaged {name}', { name: sentTo }) : t('Messaging {name}…', { name: sentTo })) : toolTitle(item.name, done)}{' '}
+              {sentTo ? (done ? t('Messaged {name}', { name: sentTo }) : t('Messaging {name}…', { name: sentTo })) : toolItemTitle(item)}{' '}
               {item.durationS != null ? <span className="time">{item.durationS.toFixed(1)}s</span> : null}
             </span>
             {sent?.message ? (
