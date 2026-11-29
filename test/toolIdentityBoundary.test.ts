@@ -44,3 +44,12 @@ describe('current tool identity is not normalized by presentation', () => {
     expect(timelineSteps(state.items)[0]).not.toHaveProperty('path')
   })
 })
+
+describe("Bot's Screen timeline titles", () => {
+  it('names a blank tool step Tool, as the chat card does', () => {
+    const [running] = timelineSteps(start(' ').items)
+    expect(running).toMatchObject({ title: 'Tool…' })
+    const [done] = timelineSteps(complete('', {}, { ok: true }).items)
+    expect(done).toMatchObject({ title: 'Tool' })
+  })
+})
