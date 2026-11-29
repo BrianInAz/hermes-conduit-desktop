@@ -6466,7 +6466,9 @@ code.file-link:hover {
 }
 
 .voice-call {
-  margin: 0 24px 10px;
+  width: calc(100% - 2 * var(--composer-inline-padding));
+  max-width: var(--composer-max-width);
+  margin: 0 auto 10px;
   padding: 10px 12px 10px 16px;
   display: flex;
   align-items: center;

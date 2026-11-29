@@ -1,0 +1,11 @@
+import { readFileSync } from 'node:fs'
+import { expect, it } from 'vitest'
+
+const css = readFileSync(new URL('../src/renderer/src/styles/app.css', import.meta.url), 'utf8')
+
+it('sizes and centers the in-chat voice call using the composer’s width and gutters', () => {
+  const call = css.match(/(?:^|\n)\.voice-call\s*\{([^}]*)\}/)?.[1] ?? ''
+  expect(call).toMatch(/width:\s*calc\(100% - 2 \* var\(--composer-inline-padding\)\)/)
+  expect(call).toMatch(/max-width:\s*var\(--composer-max-width\)/)
+  expect(call).toMatch(/margin:\s*0 auto 10px/)
+})
