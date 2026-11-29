@@ -103,6 +103,7 @@ function WorkCard({
     }
   }, [item.ref, movingFocus])
   const now = doing(item)
+  const detailActivity = now && !item.checklist.some(step => step.text === now) ? now : null
 
   const act = async (action: WorkCardAction, body: Record<string, unknown> = {}) => {
     const ok = await onAct(item.ref, action, body)
@@ -221,6 +222,12 @@ function WorkCard({
       ) : null}
       {expanded ? (
         <div id={`work-details-${item.ref}`} className="work-details">
+          {detailActivity ? (
+            <div>
+              <div className="meta">{t('Activity')}</div>
+              <div className="work-activity-full">{detailActivity}</div>
+            </div>
+          ) : null}
           {item.checklist.length ? (
             <ul className="work-checklist">
               {item.checklist.map((step, index) => (

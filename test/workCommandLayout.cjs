@@ -1,5 +1,5 @@
-// After pnpm build: pnpm exec electron test/workCommandLayout.cjs [screenshot.png]
-// On headless Linux, prefix with xvfb-run -a.
+// After pnpm build: pnpm exec electron test/workCommandLayout.cjs [--screenshot]
+// On headless Linux, prefix with xvfb-run -a. --screenshot prints a new temporary PNG path.
 const assert = require('node:assert/strict')
 const { mkdtempSync, rmSync } = require('node:fs')
 const { writeFile } = require('node:fs/promises')
@@ -7,6 +7,12 @@ const { tmpdir } = require('node:os')
 const { join } = require('node:path')
 const { setTimeout: delay } = require('node:timers/promises')
 const { app, BrowserWindow, nativeTheme } = require('electron')
+const args = process.argv.slice(2)
+if (args.length && (args.length !== 1 || args[0] !== '--screenshot')) {
+  console.error('Usage: electron test/workCommandLayout.cjs [--screenshot]')
+  process.exit(2)
+}
+const capture = args.length === 1
 const userData = mkdtempSync(join(tmpdir(), 'conduit-work-layout-'))
 app.setPath('userData', userData)
 app.setPath('sessionData', userData)
@@ -18,7 +24,8 @@ function mockDashboard() {
     { ref: 'W21', title: 'Review the lunar greenhouse map', step: command, result: 'Fictional greenhouse report.', session_id: 'layout-long' },
     { ref: 'W22', title: 'Scan the seed trays', step: 'Scan', session_id: 'layout-short' },
     { ref: 'W23', title: 'Archive the practice beacon', session_id: 'layout-idle' },
-    { ref: 'W24', title: 'Inspect the observatory', step: command, pinned: true, session_id: 'layout-pinned' }
+    { ref: 'W24', title: 'Inspect the observatory', checklist: [{ text: command, state: 'doing' }], pinned: true, session_id: 'layout-pinned' },
+    { ref: 'W25', title: 'Scan the spare trays', step: 'Scan', pinned: true, session_id: 'layout-pinned-short' }
   ].map(item => ({ ...item, kind: 'workstream', status: 'running' }))
   const noop = () => {}
   const unsubscribe = () => noop
@@ -122,7 +129,7 @@ async function run() {
     toggle.click()
     return true
   })()`), 'the Bot Chat side panel toggle')
-  await waitFor(() => evaluate(`document.querySelectorAll('.work-panel .work-card-head').length === 4`), 'four work cards')
+  await waitFor(() => evaluate(`document.querySelectorAll('.work-panel .work-card-head').length === 5`), 'five work cards')
 
   const layouts = []
   for (const [width, panelWidth] of [[730, 300], [1100, 540]]) {
@@ -137,18 +144,21 @@ async function run() {
       pastDetails: row.preview ? Math.round(row.preview.right - row.disclosure.left) : null,
       status: row.status.client, details: row.disclosure.width, hit: row.hit
     })))
-    if (width === 1100 && process.argv[2]) {
+    if (width === 1100 && capture) {
       const { left, top, width: w, height } = panel
       const image = await win.webContents.capturePage({ x: Math.floor(left), y: Math.floor(top), width: Math.floor(w), height: Math.floor(height) })
-      await writeFile(process.argv[2], image.toPNG(), { mode: 0o600 })
+      const screenshot = join(mkdtempSync(join(tmpdir(), 'conduit-work-screenshot-')), 'work-sidebar.png')
+      await writeFile(screenshot, image.toPNG(), { flag: 'wx', mode: 0o600 })
+      console.log(`Screenshot: ${screenshot}`)
     }
   }
 
   for (const rows of layouts) {
-    const [long, short, idle, pinned] = ['W21', 'W22', 'W23', 'W24'].map(ref => rows.find(row => row.ref.content === ref))
+    const [long, short, idle, pinned, pinnedShort] = ['W21', 'W22', 'W23', 'W24', 'W25'].map(ref => rows.find(row => row.ref.content === ref))
     assert.equal(long.section, 'Active')
     assert.equal(pinned.section, 'Pinned')
-    for (const row of [long, short, idle, pinned]) {
+    assert.equal(pinnedShort.section, 'Pinned')
+    for (const row of [long, short, idle, pinned, pinnedShort]) {
       assert.ok(row.line.right <= row.head.right + 1, `${row.ref.content} metadata must fit the card head`)
       assert.ok(row.disclosure.right <= row.card.right && row.hit, `${row.ref.content} disclosure must stay inside the card and be clickable`)
       assert.equal(row.disclosure.width, idle.disclosure.width)
@@ -166,8 +176,11 @@ async function run() {
       assert.ok(row.preview.right <= (row.pin ?? row.chip).left, 'Activity must not overlap trailing controls')
     }
     assert.ok(pinned.pin.width >= 12 && pinned.pin.right <= pinned.chip.left, 'Pin stays visible before the status chip')
-    assert.equal(short.preview.content, 'Scan')
-    assert.ok(short.preview.scroll <= short.preview.client + 1, 'Short activity must fit untruncated')
+    for (const row of [short, pinnedShort]) {
+      assert.equal(row.preview.content, 'Scan')
+      assert.ok(row.preview.scroll <= row.preview.client + 1,
+        `${row.ref.content} short activity needs ${row.preview.scroll}px, got ${row.preview.client}px`)
+    }
     assert.equal(idle.preview, null)
   }
   assert.ok(layouts[1].find(row => row.ref.content === 'W21').preview.client > layouts[0].find(row => row.ref.content === 'W21').preview.client,
@@ -183,9 +196,31 @@ async function run() {
   }
   win.setContentSize(730, 700)
   await waitFor(() => evaluate('innerWidth === 730 && document.querySelector(".work-panel").getBoundingClientRect().width === 300'), 'narrow sidebar for pointer interaction')
-  await click('button[aria-label="W21: Details"]')
-  await waitFor(() => evaluate(`document.querySelector('[aria-label="W21: Details"][aria-expanded="true"][aria-controls="work-details-W21"]') !== null &&
-    document.getElementById('work-details-W21')?.textContent.includes('Fictional greenhouse report.')`), 'expanded work details')
+  win.webContents.focus()
+  const key = async (key, code, windowsVirtualKeyCode) => {
+    const data = { key, code, windowsVirtualKeyCode }
+    await devtools.sendCommand('Input.dispatchKeyEvent', { ...data, type: 'rawKeyDown' })
+    if (key === 'Enter') await devtools.sendCommand('Input.dispatchKeyEvent', { ...data, type: 'char', text: '\r' })
+    await devtools.sendCommand('Input.dispatchKeyEvent', { ...data, type: 'keyUp' })
+  }
+  const openWithKeyboard = async ref => {
+    await evaluate(`document.querySelector('[data-work-ref="${ref}"]').focus()`)
+    await key('Tab', 'Tab', 9)
+    await waitFor(() => evaluate(`document.activeElement.matches('[aria-label="${ref}: Details"]')`), `${ref} Details in keyboard tab order`)
+    await key('Enter', 'Enter', 13)
+    await waitFor(() => evaluate(`document.activeElement.matches('[aria-expanded="true"][aria-controls="work-details-${ref}"]') &&
+      !!document.getElementById('work-details-${ref}')`), `expanded ${ref} details`)
+    assert.ok(await evaluate(`(() => {
+      const preview = document.querySelector('[data-work-ref="${ref}"] .work-card-activity')
+      const full = [...document.querySelectorAll('#work-details-${ref} *')].find(e => !e.children.length && e.textContent === preview.textContent)
+      return full && full.getBoundingClientRect().height > 0 && full.scrollWidth <= full.clientWidth + 1
+    })()`), `${ref} keyboard disclosure shows the entire command without horizontal clipping`)
+  }
+  await openWithKeyboard('W24')
+  await key('Enter', 'Enter', 13)
+  await waitFor(() => evaluate(`!document.getElementById('work-details-W24')`), 'keyboard collapse of pinned details')
+  await openWithKeyboard('W21')
+  assert.ok(await evaluate(`document.getElementById('work-details-W21').textContent.includes('Fictional greenhouse report.')`))
   assert.deepEqual(await evaluate('window.layoutChatOpens'), [], 'Disclosure does not open the chat')
   await click('button[aria-label="W21: Details"]')
   await waitFor(() => evaluate(`document.querySelector('[aria-label="W21: Details"][aria-expanded="false"]') !== null &&
