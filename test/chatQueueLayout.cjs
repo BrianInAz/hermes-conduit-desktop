@@ -1,4 +1,5 @@
-// After pnpm build: pnpm exec electron test/chatQueueLayout.cjs [wide.png] [narrow.png]
+// After pnpm build: pnpm exec electron test/chatQueueLayout.cjs
+// Optional captures (new files only): --wide-png=wide.png --narrow-png=narrow.png
 // On headless Linux use xvfb-run -a -s '-screen 0 1600x900x24'.
 const assert = require('node:assert/strict')
 const { mkdtemp, rm, writeFile } = require('node:fs/promises')
@@ -73,7 +74,21 @@ async function waitFor(read, label) {
   throw new Error(`Timed out waiting for ${label}`)
 }
 
+function screenshotPath(name) {
+  // Electron flags can shift the script's position in argv. Never use positional paths.
+  const prefix = `--${name}-png=`
+  const options = process.argv.slice(1).filter(arg => arg === prefix.slice(0, -1) || arg.startsWith(prefix))
+  if (!options.length) return undefined
+  const path = options[0].slice(prefix.length)
+  if (options.length !== 1 || !/\.png$/i.test(path)) {
+    throw new Error(`Use ${prefix}<new file.png> at most once`)
+  }
+  return path
+}
+
 async function run() {
+  const widePath = screenshotPath('wide')
+  const narrowPath = screenshotPath('narrow')
   nativeTheme.themeSource = 'dark'
   const win = new BrowserWindow({ width: 1400, height: 720, useContentSize: true,
     webPreferences: { partition: 'queue-layout-test' } })
@@ -117,14 +132,15 @@ async function run() {
     };
   })()`)
   const capture = async path => {
+    if (!path) return
     await evaluate('document.fonts.ready.then(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true)))))')
-    if (path) await writeFile(path, (await contents.capturePage()).toPNG(), { mode: 0o600 })
+    await writeFile(path, (await contents.capturePage()).toPNG(), { flag: 'wx', mode: 0o600 })
   }
-  await capture(process.argv[2])
+  await capture(widePath)
   const wide = await measure()
   win.setContentSize(360, 720)
   await waitFor(() => evaluate('innerWidth === 360'), 'narrow viewport')
-  await capture(process.argv[3])
+  await capture(narrowPath)
   const narrow = await measure()
   const { x, y, width, height } = narrow.remove
   const point = { x: Math.round(x + width / 2), y: Math.round(y + height / 2), button: 'left', clickCount: 1 }
