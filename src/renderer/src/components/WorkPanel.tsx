@@ -164,7 +164,11 @@ function WorkCard({
         >
           <span className="work-card-line">
             <span className="work-ref">{item.ref}</span>
-            {now ? <span className="meta">{now}</span> : null}
+            {now ? (
+              <span className="meta work-card-activity" title={now}>
+                {now}
+              </span>
+            ) : null}
             {item.pinned ? (
               <span className="meta" aria-label={t('Pinned')}>
                 <Icon name="pin" />

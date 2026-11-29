@@ -6895,8 +6895,17 @@ code.file-link:hover {
   min-height: 22px;
 }
 
-.work-card-line > :not(.status-chip) {
+.work-card-line > :not(.work-card-activity, .status-chip) {
   flex: none;
+}
+
+/* Size the activity preview from the room left by the ref, pin and status chip. */
+.work-card-activity {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .work-card-line .meta svg {
