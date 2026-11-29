@@ -266,6 +266,7 @@ import { LANGUAGES, LANGUAGE_NAMES, t } from '@shared/i18n'
 import { ask, askText, tell } from './state/dialogs'
 import { isNewChatUrl, newChatLink, NEW_CHAT_PREVIEW_MAX, type NewChatLink } from '@shared/linkUrls'
 import { Select } from './components/Select'
+import { ChatWidthSetting } from './components/ChatWidthSetting'
 import { KeptPane } from './components/KeptPane'
 import { DockedChatPane, tellDockedLiveCall, tellDockedShown, type DockedChat, type DockedFrame } from './components/DockedChat'
 import { DockedPulseFrame } from './components/DockedPulse'
@@ -4511,6 +4512,7 @@ function Settings({
               />
               <span className="meta">{Math.round(chatScale * 100)}%</span>
             </dd>
+            <ChatWidthSetting />
             <AttachmentLimitSetting />
             <dt data-setting="main.notifications">{t('Notifications')}</dt>
             <dd>
