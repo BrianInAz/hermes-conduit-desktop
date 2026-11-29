@@ -10,6 +10,8 @@ import { DockedPulse } from './components/DockedPulse'
 import { DockedRoom } from './components/DockedRoom'
 import { ScreenWindow } from './components/ScreenWindow'
 import { screenWindowRequest } from '@shared/screenWindows'
+import { BrowserWindowPage } from './components/SharedBrowser'
+import { browserWindowRequest } from '@shared/sharedBrowser'
 import { PictureViewerHost } from './components/Picture'
 import { DialogHost } from './components/Dialogs'
 import './styles/theme.css'
@@ -40,6 +42,8 @@ const roomFrame = roomFrameRequest(window.location.hash)
 if (roomFrame) document.documentElement.dataset.window = 'docked'
 const screenWindow = screenWindowRequest(window.location.hash)
 if (screenWindow) document.documentElement.dataset.window = 'screen'
+const browserWindow = browserWindowRequest(window.location.hash)
+if (browserWindow) document.documentElement.dataset.window = 'browser'
 
 /** A chat window's page; a docked one is pointed at another chat of its dashboard by its hash, with no reload. */
 function ChatPage({ first }: { first: ChatWindowRequest }) {
@@ -66,7 +70,7 @@ followChatWidth()
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <PictureViewerHost>
-      {quick ? <QuickAsk /> : chatWindow ? <ChatPage first={chatWindow} /> : pulseFrame ? <DockedPulse /> : roomFrame ? <DockedRoom request={roomFrame} /> : screenWindow ? <ScreenWindow screen={screenWindow} /> : <App />}
+      {quick ? <QuickAsk /> : chatWindow ? <ChatPage first={chatWindow} /> : pulseFrame ? <DockedPulse /> : roomFrame ? <DockedRoom request={roomFrame} /> : screenWindow ? <ScreenWindow screen={screenWindow} /> : browserWindow ? <BrowserWindowPage bot={browserWindow} /> : <App />}
       <DialogHost />
     </PictureViewerHost>
   </StrictMode>
