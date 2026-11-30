@@ -1,13 +1,13 @@
 import { useEffect, useRef, type RefObject } from 'react'
-import { ANIMATE_CALL_EVENT, animatesCall, barLevel, glowBreath, levelMotion, levelMoves, levelPhase, levelTint, type CallBarPhase } from '../state/callLevel'
+import { ANIMATE_CALL_EVENT, ANIMATE_CALL_KEY, animatesCall, barLevel, micFraction, glowBreath, levelMotion, levelMoves, levelPhase, levelTint, type CallBarPhase } from '../state/callLevel'
 
 /** Twelve bars: the call bar sits between the phone's minimised bar (five) and its call screen (thirty). */
 export const CALL_BARS = 12
 
 /**
  * A call's level bars, the phone's V2 call screen (state/callLevel.ts).
- * While the call listens they rise with your microphone (`level`, 0...1,
- * written each frame by whoever meters it), so you can see it hears you.
+ * While the call listens they rise with your microphone (`level`, the raw
+ * 0...1 peak, written each frame by whoever meters it), so you can see it hears you.
  *
  * They hold still under Reduce Motion or with "Animate the call orb" off,
  * and move at 20 frames a second, as the phone's do, straight on the page
@@ -26,7 +26,7 @@ export function CallLevelBars({ phase, muted = false, level }: { phase: CallBarP
     let frame = 0
     let last = 0
     const paint = (seconds: number, moves: boolean) => {
-      const input = level ? level.current : undefined
+      const input = level ? micFraction(level.current) : undefined
       bars.forEach((bar, index) => {
         bar.style.transform = `scaleY(${barLevel(index, bars.length, seconds, shown, moves, input).toFixed(3)})`
       })
@@ -43,13 +43,19 @@ export function CallLevelBars({ phase, muted = false, level }: { phase: CallBarP
       if (levelMoves(shown, !motion?.matches && animatesCall())) frame = requestAnimationFrame(tick)
       else paint(0, false)
     }
+    // The switch flipped in another window (the Live call window, a chat window) arrives as a storage change.
+    const stored = (event: StorageEvent) => {
+      if (event.key === ANIMATE_CALL_KEY) sync()
+    }
     sync()
     motion?.addEventListener?.('change', sync)
     window.addEventListener(ANIMATE_CALL_EVENT, sync)
+    window.addEventListener('storage', stored)
     return () => {
       cancelAnimationFrame(frame)
       motion?.removeEventListener?.('change', sync)
       window.removeEventListener(ANIMATE_CALL_EVENT, sync)
+      window.removeEventListener('storage', stored)
     }
   }, [shown, level])
 
