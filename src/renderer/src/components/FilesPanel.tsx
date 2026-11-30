@@ -467,30 +467,47 @@ export function FilesPanel({ root, profile, refreshKey, reveal, onInsertPath, on
   const tabStrip =
     // One tab shows too while its folder couldn't be listed, so a click can try again.
     files.files.length > 1 || (!open && files.files.length) || (open?.entry.isDirectory && open.error) ? (
-      <div className="ws-tabs" role="tablist">
-        {files.files.map(file => (
-          <div key={file.entry.path} className={`ws-tab${file.entry.path === files.active ? ' on' : ''}`}>
-            <button
-              role="tab"
-              aria-selected={file.entry.path === files.active}
-              title={file.entry.path}
-              onClick={() =>
-                file.entry.isDirectory && !file.error
-                  ? setFiles(current => ({ ...current, active: file.entry.path }))
-                  : file.entry.isDirectory
-                    ? void openFolder(file.entry, file.back ?? [])
-                    : void openFile(file.entry)
-              }
-              onAuxClick={e => e.button === 1 && void closeFile(file)}
-            >
-              {file.draft !== undefined ? <span className="ws-tab-dot" aria-hidden="true" /> : null}
-              {file.entry.name}
-            </button>
-            <button className="ws-tab-close" aria-label={t('Close Tab')} title={t('Close Tab')} onClick={() => void closeFile(file)}>
-              ×
-            </button>
-          </div>
-        ))}
+      <div className="ws-tabs">
+        <div className="ws-tab-list" role="tablist" aria-label={t('Files')}>
+          {files.files.map(file => (
+            <div key={file.entry.path} className={`ws-tab${file.entry.path === files.active ? ' on' : ''}`}>
+              <button
+                role="tab"
+                aria-selected={file.entry.path === files.active}
+                title={file.entry.path}
+                onClick={() =>
+                  file.entry.isDirectory && !file.error
+                    ? setFiles(current => ({ ...current, active: file.entry.path }))
+                    : file.entry.isDirectory
+                      ? void openFolder(file.entry, file.back ?? [])
+                      : void openFile(file.entry)
+                }
+                onAuxClick={e => e.button === 1 && void closeFile(file)}
+                aria-keyshortcuts="Delete Backspace"
+                // Delete closes the focused tab (Backspace too: a Mac's Delete key): its × is for the pointer, out of the tab order.
+                onKeyDown={e => {
+                  if (e.key !== 'Delete' && e.key !== 'Backspace') return
+                  e.preventDefault()
+                  const strip = e.currentTarget.closest('[role="tablist"]')
+                  const at = files.files.indexOf(file)
+                  // Focus goes to the tab that takes the closed one's place, or the one before it at the end, not to the page.
+                  void closeFile(file).then(() =>
+                    requestAnimationFrame(() => {
+                      const left = strip?.querySelectorAll<HTMLElement>('[role="tab"]') ?? []
+                      left[Math.min(at, left.length - 1)]?.focus()
+                    })
+                  )
+                }}
+              >
+                {file.draft !== undefined ? <span className="ws-tab-dot" aria-hidden="true" /> : null}
+                {file.entry.name}
+              </button>
+              <button className="ws-tab-close" tabIndex={-1} aria-hidden="true" title={t('Close Tab')} onClick={() => void closeFile(file)}>
+                ×
+              </button>
+            </div>
+          ))}
+        </div>
       </div>
     ) : null
   useMouseBack(open ? closeViewer : null)
@@ -561,6 +578,7 @@ export function FilesPanel({ root, profile, refreshKey, reveal, onInsertPath, on
           ) : null}
           <textarea
             className="ws-editor"
+            aria-label={open.entry.name}
             value={open.draft}
             spellCheck={false}
             autoFocus
