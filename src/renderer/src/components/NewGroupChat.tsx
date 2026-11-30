@@ -136,6 +136,7 @@ export function NewGroupChat({
         <input
           ref={nameField}
           className="input-ask-field"
+          aria-label={t('Group name')}
           value={name}
           placeholder={t('Group name')}
           onChange={e => setName(e.target.value)}

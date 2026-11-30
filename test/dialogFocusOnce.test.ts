@@ -8,7 +8,28 @@ import { afterEach, beforeAll, expect, it, vi } from 'vitest'
 let NewGroupChat: ComponentType<any>
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 let ProviderConsentSheet: ComponentType<any>
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+let sheets: Record<string, ComponentType<any>>
+
+vi.mock('../src/renderer/src/gateway', () => ({ gateway: { http: vi.fn(async () => null) } }))
+vi.mock('../src/renderer/src/state/voiceCalls', async original => ({
+  ...(await original<object>()),
+  loadCallTranscript: vi.fn(async () => null)
+}))
+
 beforeAll(async () => {
+  ;(window as unknown as { conduit: unknown }).conduit = {
+    platform: 'linux',
+    hotkey: vi.fn(async () => ({ accelerator: null, registered: false }))
+  }
+  const shortcuts = '../src/renderer/src/components/ShortcutsSheet.tsx'
+  const preview = '../src/renderer/src/components/LivePreviewSheet.tsx'
+  const transcript = '../src/renderer/src/components/CallTranscriptSheet.tsx'
+  sheets = {
+    Shortcuts: (await import(/* @vite-ignore */ shortcuts)).ShortcutsSheet,
+    'Live preview': (await import(/* @vite-ignore */ preview)).LivePreviewSheet,
+    'Call transcript': (await import(/* @vite-ignore */ transcript)).CallTranscriptSheet
+  }
   // Renderer TSX is checked separately from the node test project.
   const group = '../src/renderer/src/components/NewGroupChat.tsx'
   const consent = '../src/renderer/src/components/ProviderConsent.tsx'
@@ -72,5 +93,25 @@ it('the voice consent sheet keeps focus where the user moved it when it rerender
 
   expect(document.activeElement).toBe(other)
   act(() => document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })))
+  expect(latest).toHaveBeenCalledTimes(1)
+})
+
+it.each([
+  { sheet: 'Shortcuts', props: {} },
+  { sheet: 'Live preview', props: { mode: 'gpt' } },
+  { sheet: 'Call transcript', props: { chatId: 'chat', callId: 'call' } }
+])('the $sheet sheet leaves focus alone when it rerenders with a new close callback', async ({ sheet, props }) => {
+  const { draw, host } = mount(sheets[sheet], { ...props, onClose: vi.fn() })
+  await act(async () => {})
+  const done = document.activeElement as HTMLElement
+  expect(host.contains(done)).toBe(true)
+  done.blur()
+  expect(document.activeElement).not.toBe(done)
+
+  const latest = vi.fn()
+  draw({ onClose: latest })
+
+  expect(document.activeElement).not.toBe(done)
+  act(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })))
   expect(latest).toHaveBeenCalledTimes(1)
 })
