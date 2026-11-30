@@ -30,7 +30,7 @@ import {
   type GuardLevel,
   type PressProbe
 } from './sharedBrowserGuard'
-import { actOnPage, actionFrom, landed, restScript, stopped, type HandsGuard, type HandsResult, type StopReason } from './sharedBrowserHands'
+import { RELOADED, actOnPage, actionFrom, landed, restScript, stopped, type HandsGuard, type HandsResult, type StopReason } from './sharedBrowserHands'
 import {
   BOT_PIN_MS,
   USER_PIN_MS,
@@ -549,7 +549,7 @@ export function installSharedBrowser(deps: SharedBrowserAppDeps = {}): SharedBro
       line.began(key, { host: found.host, sessionId: found.sessionId })
       try {
         browser.command(key, { kind: asked.nav, tabId: hands.tabId })
-        result = await landed(hands.page, asked.nav === 'reload' ? 'reloaded the page' : `went ${asked.nav}`)
+        result = asked.nav === 'reload' ? await landed(hands.page, 'reloaded the page', RELOADED) : await landed(hands.page, `went ${asked.nav}`)
       } finally {
         line.ended(key)
       }
@@ -618,14 +618,20 @@ export function installSharedBrowser(deps: SharedBrowserAppDeps = {}): SharedBro
       if (event.type !== 'preview.open' && event.type !== 'preview.close') return
       const found = browserFor(host, event.session_id)
       if (!found) return
-      // A page the bot opens or closes is the bot using the browser, as a read or a press is.
-      if (event.session_id) line.stepped(found.key, { host, sessionId: event.session_id })
       const payload = (event.payload ?? {}) as { url?: unknown; label?: unknown }
+      // A page the bot opens or closes is the bot using the browser, as a read or a press is. Said once the
+      // browser has its tabs (a bot's first page makes them), and not for an open Conduit is only catching up
+      // on after a reconnect: that bot isn't in the browser now.
+      const stepped = (): void => {
+        if (!event.replayed) line.stepped(found.key, { host, sessionId: String(event.session_id) })
+      }
       if (event.type === 'preview.close') {
         browser.closeForBot(found.key, payload.url)
+        stepped()
         return
       }
       const opened = browser.openForBot(found.key, payload.url, typeof payload.label === 'string' ? payload.label.slice(0, 120) : undefined)
+      stepped()
       // The panel shows in the window whose chat asked, so the page the bot opened is in front of the user.
       if (opened) sendTo(found.contentsId, IPC.browserReveal, found.key)
     },
