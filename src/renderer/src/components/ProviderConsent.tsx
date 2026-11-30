@@ -6,8 +6,12 @@ import { inSelectMenu } from './Select'
 /** Before a live mode's first call: the phone's "Send your voice to …?" sheet. Allow starts the call; Not Now or Esc doesn't. */
 export function ProviderConsentSheet({ mode, onAllow, onCancel }: { mode: LiveMode; onAllow: () => void; onCancel: () => void }) {
   const allow = useRef<HTMLButtonElement>(null)
+  // Focus once on open: a rerender with a new close callback must not pull focus back.
   useEffect(() => {
     allow.current?.focus()
+  }, [])
+
+  useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.key === 'Escape' && !inSelectMenu(event)) {
         event.preventDefault()

@@ -42,8 +42,12 @@ export function CallTranscriptSheet({
     }
   }, [profile, chatId, callId])
 
+  // Focus once on open: a rerender with a new close callback must not pull focus back.
   useEffect(() => {
     done.current?.focus()
+  }, [])
+
+  useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.key === 'Escape' && !inSelectMenu(event)) {
         event.preventDefault()

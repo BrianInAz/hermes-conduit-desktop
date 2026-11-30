@@ -55,8 +55,12 @@ export function NewGroupChat({
   const attempt = useRef<{ key: string; roomId: string } | null>(null)
   const nameField = useRef<HTMLInputElement>(null)
 
+  // Focus once on open: a rerender with a new close callback must not pull focus back.
   useEffect(() => {
     nameField.current?.focus()
+  }, [])
+
+  useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.key === 'Escape' && !inSelectMenu(event) && !busy) {
         event.preventDefault()

@@ -133,17 +133,15 @@ export function RoomSettings({
 
   return (
     <div className="shortcuts-backdrop" onClick={() => !saving && onClose()}>
-      <form
-        className="shortcuts-sheet room-settings"
-        role="dialog"
-        aria-modal="true"
-        aria-label={t('Group Settings')}
-        onClick={e => e.stopPropagation()}
-        onSubmit={e => {
-          e.preventDefault()
-          void save()
-        }}
-      >
+      {/* A form can't carry the dialog role: the sheet is the dialog and the form fills it. */}
+      <div className="shortcuts-sheet room-settings" role="dialog" aria-modal="true" aria-label={t('Group Settings')} onClick={e => e.stopPropagation()}>
+        <form
+          className="room-settings-form"
+          onSubmit={e => {
+            e.preventDefault()
+            void save()
+          }}
+        >
         <header>
           <button type="button" className="link" onClick={onClose} disabled={saving}>
             {t('Cancel')}
@@ -236,7 +234,8 @@ export function RoomSettings({
             ) : null}
           </>
         ) : null}
-      </form>
+        </form>
+      </div>
     </div>
   )
 }
