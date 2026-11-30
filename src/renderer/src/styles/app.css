@@ -10130,6 +10130,11 @@ a.ask-btn[aria-disabled='true'] {
 }
 
 /* A room's Group Settings and its turn-limit Continue. */
+/* The form inside the Group Settings sheet lays out as the sheet's own children. */
+.room-settings-form {
+  display: contents;
+}
+
 .room-settings header {
   gap: 8px;
 }
