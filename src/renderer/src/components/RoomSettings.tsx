@@ -93,6 +93,9 @@ export function RoomSettings({
 
   useEffect(() => {
     first.current?.focus()
+  }, [])
+
+  useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.key === 'Escape' && !inSelectMenu(event) && !saving) {
         event.preventDefault()
