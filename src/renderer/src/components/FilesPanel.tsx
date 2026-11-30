@@ -46,6 +46,8 @@ interface Props {
   tabs?: ReactNode
   /** Drawn inside the workbench, which has its own frame and close. */
   embedded?: boolean
+  /** On screen: a panel the workbench keeps hidden behind another view doesn't refresh as the window comes back. */
+  shown?: boolean
 }
 
 type Listed = WorkspaceListing | { error: string } | 'loading'
@@ -81,7 +83,7 @@ const FOCUS_REFRESH_GAP = 5000
  * row's menu makes. Without the plugin's routes it browses and reads through
  * Hermes' own, and offers no search or changes.
  */
-export function FilesPanel({ root, profile, refreshKey, reveal, onInsertPath, onClose, tabs, embedded = false }: Props) {
+export function FilesPanel({ root, profile, refreshKey, reveal, onInsertPath, onClose, tabs, embedded = false, shown: onScreen = true }: Props) {
   const [plugin, setPlugin] = useState<boolean | null>(null)
   const [listings, setListings] = useState<Record<string, Listed>>({})
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set([root]))
@@ -175,7 +177,8 @@ export function FilesPanel({ root, profile, refreshKey, reveal, onInsertPath, on
     // Being edited with changes: kept, and told when the file moved on.
     if (shown.draft !== undefined && shown.draft !== shown.preview.text) {
       if (mine === generation.current && dated.mtime !== undefined && dated.mtime !== shown.entry.mtime) {
-        setTab(path, tab => (tab.draft !== undefined ? { ...tab, changedOnHost: true } : tab))
+        // Saved meanwhile: the save's own date stands, and the file is the user's.
+        setTab(path, tab => (tab.draft !== undefined && tab.entry.mtime === shown.entry.mtime ? { ...tab, changedOnHost: true } : tab))
       }
       return
     }
@@ -183,10 +186,15 @@ export function FilesPanel({ root, profile, refreshKey, reveal, onInsertPath, on
       const preview = parsePreview(await gateway.http('GET', readTextPath(path, profile)))
       if (mine !== generation.current) return
       setTab(path, tab => {
-        if (tab.saving || !tab.preview) return tab
+        // Saved, or read again, since this read began: kept, unless this read dates the file later still.
+        const newer = dated.mtime !== undefined && tab.entry.mtime !== undefined && dated.mtime > tab.entry.mtime
+        if (tab.saving || !tab.preview || (tab.entry.mtime !== shown.entry.mtime && !newer)) return tab
         // Typed into meanwhile: the changes stay, on the text they began from.
         if (tab.draft !== undefined && tab.draft !== tab.preview.text) return tab
-        return { ...tab, entry: dated, preview, error: undefined, stale: false, draft: tab.draft === undefined ? undefined : preview.text }
+        // Text and date both current again: a save no longer asks, so the notice goes.
+        // Without a date read just now the save still checks the old one, and asks.
+        const changedOnHost = dated.mtime === undefined ? tab.changedOnHost : undefined
+        return { ...tab, entry: dated, preview, error: undefined, stale: false, changedOnHost, draft: tab.draft === undefined ? undefined : preview.text }
       })
     } catch {
       // The text shown stays; a file that's gone shows its failure when opened again.
@@ -214,10 +222,18 @@ export function FilesPanel({ root, profile, refreshKey, reveal, onInsertPath, on
     void reloadShown()
   }, [expanded, list, profile, reloadShown])
 
+  // Shown again in the workbench after another view: read what changed meanwhile.
+  const wasOnScreen = useRef(onScreen)
+  useEffect(() => {
+    if (onScreen && !wasOnScreen.current) refresh()
+    wasOnScreen.current = onScreen
+  }, [onScreen, refresh])
+
   // Back to this window: a scheduled job or another app may have changed the open files.
   // At most once in a few seconds, as focus comes and goes.
   const focusRefreshed = useRef(0)
   useEffect(() => {
+    if (!onScreen) return
     const onFocus = () => {
       if (document.visibilityState === 'hidden' || Date.now() - focusRefreshed.current < FOCUS_REFRESH_GAP) return
       focusRefreshed.current = Date.now()
@@ -229,7 +245,7 @@ export function FilesPanel({ root, profile, refreshKey, reveal, onInsertPath, on
       window.removeEventListener('focus', onFocus)
       document.removeEventListener('visibilitychange', onFocus)
     }
-  }, [refresh])
+  }, [refresh, onScreen])
 
   // After a reply: the open folders again.
   const firstRefresh = useRef(true)
