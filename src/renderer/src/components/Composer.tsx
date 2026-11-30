@@ -6,7 +6,7 @@ import { LONG_PASTE_CHARACTERS, attachmentLimitBytes, displayName, stagePaste, t
 import { stageFile } from '../state/picture'
 import { useRecorder } from '../state/useRecorder'
 import { blobToBase64, durationLabel, transcribe, voiceFileName, voicePromptText } from '../state/voice'
-import { suggestCommands, type SlashCommand } from '../state/slash'
+import { sendDidNotGo, suggestCommands, type SlashCommand } from '../state/slash'
 import { INSTRUCTIONS_EVENT, TAP_GUARD_MS, askable, instructionsKey, pauseDelay, type DraftGuesses } from '../state/predictive'
 import { composerDrafts, draftStoreKey, isEmptyDraft, type ComposerDraft } from '../state/composerDrafts'
 import { SummaryHost } from '../state/useStepSummaries'
@@ -454,7 +454,8 @@ export function Composer({
     const sentKey = storeKey
     const words = address ? address(text) : text
     const outcome = onSend(replying ? wrapReply(replyTo, words.trim()) : words, attachments)
-    if (outcome) void outcome.then(went => went === false && returnDraft(sentKey, sent))
+    // A refused send (a bot chat's reset with attachments) gives the draft back too, attachments included.
+    if (outcome) void outcome.then(went => sendDidNotGo(went) && returnDraft(sentKey, sent))
     setText('')
     setAttachments([])
     setNotice(null)

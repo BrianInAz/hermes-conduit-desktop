@@ -11,9 +11,17 @@ it('re-derives a call’s bot chat from the loaded roster', () => {
 it('restores a refused send’s picture and skips the generic line', () => {
   const call = source('components/ChatCall.tsx')
   const body = call.match(/const sayToChat[\s\S]*?return sent !== false/)?.[0] ?? ''
-  expect(body).toContain('if (sent === SEND_REFUSED)')
-  expect(body).toContain('restorePicture()')
-  expect(body).not.toMatch(/if \(sent === false\) tell\(/)
+  const refused = body.match(/if \(sent === SEND_REFUSED\) \{[\s\S]*?\n {4}\}/)?.[0] ?? ''
+  expect(refused).toContain('restorePicture()')
+  expect(refused).toContain('return false')
+  expect(refused).not.toContain('tell(')
+  // The refusal returns before the generic line.
+  expect(body.indexOf('sent === SEND_REFUSED')).toBeLessThan(body.indexOf('That didn’t reach the chat'))
+})
+
+it('gives a refused send’s draft back in the composer', () => {
+  const composer = source('components/Composer.tsx')
+  expect(composer).toContain('outcome.then(went => sendDidNotGo(went) && returnDraft(sentKey, sent))')
 })
 
 it('uses the shared reset rule at all three send sites', () => {

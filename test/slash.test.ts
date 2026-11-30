@@ -10,6 +10,7 @@ import {
   parseSlashResult,
   sideAgentNote,
   SEND_REFUSED,
+  sendDidNotGo,
   suggestCommands,
   wantsDispatch
 } from '../src/renderer/src/state/slash'
@@ -100,5 +101,13 @@ describe('off-screen call send outcomes (issue 806)', () => {
     expect(botChatResetRefused(true, [], '/new')).toBe(false)
     expect(botChatResetRefused(true, [{}], 'hello')).toBe(false)
     expect(SEND_REFUSED).not.toBe(false)
+  })
+
+  it('counts a refused send as one that didn’t go, so the composer gives the draft back', () => {
+    expect(sendDidNotGo(SEND_REFUSED)).toBe(true)
+    expect(sendDidNotGo(false)).toBe(true)
+    expect(sendDidNotGo(true)).toBe(false)
+    expect(sendDidNotGo('chat-id')).toBe(false)
+    expect(sendDidNotGo(undefined)).toBe(false)
   })
 })
