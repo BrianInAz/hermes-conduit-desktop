@@ -11,6 +11,7 @@ import { modelFrame, stageFile } from '../state/picture'
 import { archiveClassicChat, tagVoiceSession } from '../state/voiceList'
 import { useCallPresence } from '../state/rings'
 import { lastReplyOf } from '../state/transcriptReads'
+import { SEND_REFUSED } from '../state/slash'
 import { useTranscriptValue, type TranscriptStore } from '../state/transcriptStore'
 import type { TranscriptItem } from '../state/transcript'
 import type { StagedAttachment } from '../state/attachments'
@@ -188,9 +189,22 @@ export function useChatCall(options: ChatCallOptions): ChatCallState {
       waitingPicture.current = null
       setCallPicture(null)
     }
+    const restorePicture = () => {
+      if (!picture) return
+      waitingPicture.current = picture
+      setCallPicture(picture)
+    }
     const send = late.current?.onSend
-    if (!send) return false
+    if (!send) {
+      restorePicture()
+      return false
+    }
     const sent = await send(words, picture ? [picture.attachment] : [], { takeOver: true, spoken: true }).catch(() => false as const)
+    // A refusal already told the person what happened: no second dialog, and the picture stays.
+    if (sent === SEND_REFUSED) {
+      restorePicture()
+      return false
+    }
     // A new chat the call made names itself in the answer: remember that id, not whatever
     // chat the user opened next (issue 550).
     // The send can resolve after this call ended: only its own generation may write the id.
@@ -199,7 +213,10 @@ export function useChatCall(options: ChatCallOptions): ChatCallState {
       setCreatedByCall(sent)
     }
     // The chat didn't open, or was left while it opened: the call says the words didn't go.
-    if (sent === false) tell(t('That didn’t reach the chat. Try again.'))
+    if (sent === false) {
+      restorePicture()
+      tell(t('That didn’t reach the chat. Try again.'))
+    }
     return sent !== false
   }
   // This call's own token: a send that resolves after the call ended can't write the next call's id.
