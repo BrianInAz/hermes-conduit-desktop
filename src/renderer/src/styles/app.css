@@ -6423,7 +6423,9 @@ code.file-link:hover {
 
 /* A Classic voice call in the open chat, above the composer. */
 .screen-cards {
-  margin: 0 24px 8px;
+  width: calc(100% - 2 * var(--composer-inline-padding));
+  max-width: var(--composer-max-width);
+  margin: 0 auto 8px;
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -6481,7 +6483,9 @@ code.file-link:hover {
 }
 
 .voice-call {
-  margin: 0 24px 10px;
+  width: calc(100% - 2 * var(--composer-inline-padding));
+  max-width: var(--composer-max-width);
+  margin: 0 auto 10px;
   padding: 10px 12px 10px 16px;
   display: flex;
   align-items: center;
@@ -6494,7 +6498,9 @@ code.file-link:hover {
 
 /* A call still running in another chat: where it is, and the way back to it. */
 .call-elsewhere {
-  margin: 0 24px 6px;
+  width: calc(100% - 2 * var(--composer-inline-padding));
+  max-width: var(--composer-max-width);
+  margin: 0 auto 6px;
   padding: 6px 12px;
   display: flex;
   align-items: center;
