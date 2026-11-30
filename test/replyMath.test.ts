@@ -71,4 +71,30 @@ describe('math in replies (issue 3572)', () => {
     expect(markdownBlocks('Intro\n\n$$\na\n\nb\n$$\n\nAfter')).toEqual(['Intro', '$$\na\n\nb\n$$', 'After'])
     expect(markdownBlocks('Intro\n\n\\[\na\n\nb\n\\]\n\nAfter')).toEqual(['Intro', '\\[\na\n\nb\n\\]', 'After'])
   })
+
+  it("reads the reviews' cases", () => {
+    expect(latex('so $$ x+y $$ holds')).toEqual(['x+y'])
+    expect(latex('so $$  $$ holds')).toEqual([])
+    expect(latex('[price $x$](https://example.com/?a=$b$c)')).toEqual(['x'])
+    expect(latex('[go](https://example.com/$x$)')).toEqual([])
+    expect(latex('$a\\\nb$')).toEqual([])
+    const long = 'x+'.repeat(400) + 'x'
+    expect(latex(`so $${long}$ holds`)).toEqual([])
+    expect(withMathMarked('$$$$$$')).toBe('$$$$$$')
+    const indented = 'Code:\n\n    $$f(x)$$\n    \\[\n'
+    expect(withMathMarked(indented)).toBe(indented)
+    expect(markdownBlocks('Intro\n\n    $$\n\nAfter')).toEqual(['Intro\n\n    $$', 'After'])
+  })
+
+  it('reads a block carrying its first and last lines on its delimiters', () => {
+    const text = 'Then:\n$$\\begin{aligned}\na &= b\n\\end{aligned}$$\nAfter'
+    expect(withMathMarked(text)).toBe('Then:\n$$\n\\begin{aligned}\na &= b\n\\end{aligned}\n$$\nAfter')
+    const html = draw(text)
+    expect(displays(html)).toBe(1)
+    expect(html).toContain('<p>After</p>')
+    expect(withMathMarked('$$5 is the price\nfor two\n\nAfter')).not.toContain('$$\n5')
+    const far = '$$a\n' + 'b\n'.repeat(250) + 'c$$'
+    expect(withMathMarked(far).startsWith('$$\na')).toBe(false)
+    expect(markdownBlocks('Intro\n\n$$\\begin{aligned}\na\n\nb\\end{aligned}$$\n\nAfter')).toEqual(['Intro', '$$\\begin{aligned}\na', 'b\\end{aligned}$$', 'After'])
+  })
 })
