@@ -16,3 +16,10 @@ it('sizes the "call in another chat" strip like the call panel and the composer'
   expect(strip).toMatch(/max-width:\s*var\(--composer-max-width\)/)
   expect(strip).toMatch(/margin:\s*0 auto 6px/)
 })
+
+it("sizes a Live call's on-screen cards like the call panel and the composer", () => {
+  const cards = css.match(/(?:^|\n)\.screen-cards\s*\{([^}]*)\}/)?.[1] ?? ''
+  expect(cards).toMatch(/width:\s*calc\(100% - 2 \* var\(--composer-inline-padding\)\)/)
+  expect(cards).toMatch(/max-width:\s*var\(--composer-max-width\)/)
+  expect(cards).toMatch(/margin:\s*0 auto 8px/)
+})

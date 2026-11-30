@@ -6423,7 +6423,9 @@ code.file-link:hover {
 
 /* A Classic voice call in the open chat, above the composer. */
 .screen-cards {
-  margin: 0 24px 8px;
+  width: calc(100% - 2 * var(--composer-inline-padding));
+  max-width: var(--composer-max-width);
+  margin: 0 auto 8px;
   display: flex;
   flex-direction: column;
   gap: 6px;
