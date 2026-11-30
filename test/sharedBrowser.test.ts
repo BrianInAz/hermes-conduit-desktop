@@ -1,0 +1,357 @@
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import {
+  MAX_TABS,
+  SEARCH_URL,
+  botAddress,
+  browserKey,
+  browserWindowHash,
+  browserWindowRequest,
+  emptyBrowser,
+  keptBrowser,
+  tabLoads,
+  parseBrowserKey,
+  shownUrl,
+  siteOf,
+  tabAfterClose,
+  tabToMakeRoom,
+  askWindow,
+  tabTitle,
+  typedAddress,
+  type BrowserState
+} from '../src/shared/sharedBrowser'
+import { NO_PAGE, PAGE_TEXT_NOTE, PREVIEW_READ_MAX_CHARS, answer, failure, windowText, withTabs } from '../src/main/sharedBrowserBot'
+import { BROWSER_COLUMN, CHAT_BESIDE_BROWSER, askedDraft, botAtWork, clippedBox, coverPoints, drawnBox, reachesOver, shownBrowserWidth, viewedPage } from '../src/renderer/src/state/sharedBrowser'
+import { reportBody, surfaceFor } from '../src/renderer/src/state/turnSurface'
+
+const HOST = 'https://hermes.example.com'
+
+describe('the shared browser (Eric, 2026-11-29)', () => {
+  it('keeps a browser per dashboard and profile', () => {
+    expect(browserKey(HOST, 'work')).not.toBe(browserKey(HOST, 'home'))
+    expect(browserKey(HOST, 'work')).not.toBe(browserKey('https://other.example.com', 'work'))
+    expect(browserKey(HOST, undefined)).toBe(browserKey(HOST, 'default'))
+    expect(parseBrowserKey(browserKey(HOST, 'work'))).toEqual({ host: HOST, profile: 'work' })
+    expect(parseBrowserKey('no-separator')).toBeNull()
+    expect(parseBrowserKey(`${HOST}\u001f`)).toBeNull()
+  })
+
+  it('opens a typed address as a browser does', () => {
+    expect(typedAddress('https://example.com/a?b=1')).toEqual({ url: 'https://example.com/a?b=1' })
+    expect(typedAddress('example.com')).toEqual({ url: 'https://example.com/' })
+    expect(typedAddress('  news.example.co.uk/path  ')).toEqual({ url: 'https://news.example.co.uk/path' })
+    // A numbered address is a device on the user's network: plain http.
+    expect(typedAddress('192.168.1.20:8080/x')).toEqual({ url: 'http://192.168.1.20:8080/x' })
+    expect(typedAddress('[2001:db8::1]:8080')).toEqual({ url: 'http://[2001:db8::1]:8080/' })
+    // Words are a search.
+    expect(typedAddress('best tide clock')).toEqual({ url: `${SEARCH_URL}best%20tide%20clock` })
+    expect(typedAddress('heron')).toEqual({ url: `${SEARCH_URL}heron` })
+    expect(typedAddress('what is a.b testing')).toEqual({ url: `${SEARCH_URL}what%20is%20a.b%20testing` })
+    expect(typedAddress('   ')).toEqual({ note: 'empty' })
+  })
+
+  it("doesn't open this computer or another scheme", () => {
+    for (const here of ['localhost', 'localhost:3000/x', 'http://localhost:5173', 'http://127.0.0.1:9119/', 'https://[::1]/', 'app.localhost', '127.0.0.1:8080'])
+      expect(typedAddress(here), here).toEqual({ note: 'this-computer' })
+    for (const other of ['file:///etc/passwd', 'javascript:alert(1)', 'chrome://settings', 'data:text/html,hi', 'ttp://example.com'])
+      expect(typedAddress(other), other).toEqual({ note: 'unsupported' })
+  })
+
+  it("takes the bot's words as an address, never as a search", () => {
+    expect(botAddress('https://example.com/menu')).toBe('https://example.com/menu')
+    expect(botAddress('example.com')).toBe('https://example.com/')
+    expect(botAddress('tide clocks')).toBeNull()
+    expect(botAddress('http://localhost:3000')).toBeNull()
+    expect(botAddress('file:///etc/passwd')).toBeNull()
+    expect(botAddress(42)).toBeNull()
+    // A search it spelled out itself is an address like any other.
+    expect(botAddress(`${SEARCH_URL}tide%20clocks`)).toBe(`${SEARCH_URL}tide%20clocks`)
+  })
+
+  it('shows an address without its clutter, and names a tab', () => {
+    expect(shownUrl('https://example.com/')).toBe('example.com')
+    expect(shownUrl('https://example.com/a/b?c')).toBe('example.com/a/b?c')
+    // A page that isn't secure keeps its scheme, so that shows.
+    expect(shownUrl('http://example.com/')).toBe('http://example.com/')
+    expect(tabTitle({ title: ' Field Notes ', url: 'https://www.example.com/x' }, 'New Tab')).toBe('Field Notes')
+    expect(tabTitle({ title: '', url: 'https://www.example.com/x' }, 'New Tab')).toBe('example.com')
+    expect(tabTitle({ title: '', url: '' }, 'New Tab')).toBe('New Tab')
+    expect(siteOf('https://www.shop.example.com/cart')).toBe('shop.example.com')
+    expect(siteOf('nonsense')).toBe('')
+  })
+
+  it('shows the next tab when the one on screen closes', () => {
+    expect(tabAfterClose(['a', 'b', 'c'], 'b', 'b')).toBe('c')
+    expect(tabAfterClose(['a', 'b', 'c'], 'c', 'c')).toBe('b')
+    expect(tabAfterClose(['a'], 'a', 'a')).toBeNull()
+    // Closing a tab behind the one on screen changes nothing.
+    expect(tabAfterClose(['a', 'b', 'c'], 'a', 'c')).toBe('c')
+  })
+
+  it("carries the bot to the browser's own window in its page's hash", () => {
+    const bot = { host: HOST, profile: 'work', botName: 'Yelan & co' }
+    expect(browserWindowRequest(browserWindowHash(bot))).toEqual(bot)
+    expect(browserWindowRequest(browserWindowHash({ host: HOST, profile: 'work' }))).toEqual({ host: HOST, profile: 'work' })
+    expect(browserWindowRequest('#chat=1')).toBeNull()
+    expect(browserWindowRequest('#browser=%7B%22host%22%3A%22%22%7D')).toBeNull()
+    expect(browserWindowRequest('#browser=not-json')).toBeNull()
+  })
+
+  it('keeps only web pages between runs', () => {
+    expect(keptBrowser({ tabs: [{ url: 'https://a.example/', title: 'A' }, { url: 'file:///x', title: 'no' }, { url: 'http://b.example/', title: 5 }], active: 2 })).toEqual({
+      tabs: [
+        { url: 'https://a.example/', title: 'A' },
+        { url: 'http://b.example/', title: '' }
+      ],
+      active: 0
+    })
+    expect(keptBrowser({ tabs: [{ url: 'https://a.example/', title: 'A' }, { url: 'https://b.example/', title: 'B' }], active: 1 })?.active).toBe(1)
+    // A tab the bot opened is still the bot's after a restart, so its "close what you opened" finds it.
+    expect(keptBrowser({ tabs: [{ url: 'https://a.example/', title: 'A', byBot: true }, { url: 'https://b.example/', title: 'B', byBot: 'yes' }], active: 0 })?.tabs).toEqual([
+      { url: 'https://a.example/', title: 'A', byBot: true },
+      { url: 'https://b.example/', title: 'B' }
+    ])
+    expect(keptBrowser({ tabs: [] })).toBeNull()
+    expect(keptBrowser(null)).toBeNull()
+    expect(keptBrowser({ tabs: Array.from({ length: MAX_TABS + 5 }, (_, i) => ({ url: `https://e.example/${i}`, title: '' })), active: 0 })?.tabs).toHaveLength(MAX_TABS)
+  })
+})
+
+describe('what a tab loads', () => {
+  it('loads web pages and nothing else, whatever way the address came in', () => {
+    expect(tabLoads('https://example.com/a?b=1')).toBe(true)
+    expect(tabLoads('http://192.168.1.20:8080/')).toBe(true)
+    for (const url of ['file:///etc/passwd', 'conduit-host-page://abc/', 'javascript:alert(1)', 'data:text/html,hi', 'chrome://settings', 'about:blank', '', 'http://localhost:3000/', 'http://127.0.0.1/', 'https://[::1]/', 'https://'])
+      expect(tabLoads(url), url).toBe(false)
+  })
+})
+
+describe("the bot's reads of the shared browser", () => {
+  const page = { url: 'https://example.com/a', title: 'A', text: 'x'.repeat(30_000) }
+
+  it("answers a read in Hermes' shape, a window at a time", () => {
+    const first = windowText(page, undefined, undefined)
+    expect(first).toMatchObject({ kind: 'url', url: page.url, title: 'A', start: 0, end: PREVIEW_READ_MAX_CHARS, total_chars: 30_000, note: PAGE_TEXT_NOTE })
+    expect(first.text).toHaveLength(PREVIEW_READ_MAX_CHARS)
+    const rest = windowText(page, first.end, 50_000)
+    expect(rest).toMatchObject({ start: PREVIEW_READ_MAX_CHARS, end: 30_000 })
+    expect(windowText(page, -5, 10)).toMatchObject({ start: 0, end: 10 })
+    expect(windowText(page, 99_999, 10)).toMatchObject({ start: 30_000, end: 30_000, text: '' })
+    expect(windowText(page, 'x', 0)).toMatchObject({ start: 0, end: 1 })
+  })
+
+  it('names the tabs when there are several', () => {
+    const read = windowText({ url: 'https://a.example/', title: 'A', text: 'hello' }, 0, 10)
+    expect(withTabs(read, [{ id: 't1', title: 'A', url: 'https://a.example/' }], 't1')).toBe(read)
+    const several = withTabs(read, [{ id: 't1', title: 'A', url: 'https://a.example/' }, { id: 't2', title: 'B', url: 'https://b.example/' }], 't1')
+    expect(several.active_tab_id).toBe('t1')
+    expect(several.tabs).toEqual([
+      { id: 't1', kind: 'url', label: 'A', url: 'https://a.example/' },
+      { id: 't2', kind: 'url', label: 'B', url: 'https://b.example/' }
+    ])
+    expect(several.note).toContain(PAGE_TEXT_NOTE)
+  })
+
+  it('answers as JSON text, which Hermes hands the model', () => {
+    expect(JSON.parse(answer({ success: true, a: 1 }).value)).toEqual({ success: true, a: 1 })
+    expect(JSON.parse(failure(NO_PAGE).value)).toEqual({ success: false, error: NO_PAGE })
+  })
+})
+
+describe("the browser's panel beside the chat", () => {
+  it("gives the browser the user's width, short of the chat's least beside it", () => {
+    expect(shownBrowserWidth(700, 1400)).toBe(700)
+    expect(shownBrowserWidth(1200, 1400)).toBe(1400 - CHAT_BESIDE_BROWSER)
+    // No width dragged yet: the larger share of the room.
+    expect(shownBrowserWidth(null, 1000)).toBe(580)
+    // A narrow window keeps the chat's column, down to the browser's own least.
+    expect(shownBrowserWidth(700, 600)).toBe(600 - CHAT_BESIDE_BROWSER)
+    expect(shownBrowserWidth(100, 1400)).toBe(BROWSER_COLUMN.min)
+  })
+
+  it('checks the page area in its middle and near its corners', () => {
+    const points = coverPoints({ left: 100, top: 50, width: 400, height: 300 })
+    expect(points[0]).toEqual([300, 200])
+    expect(points).toContainEqual([112, 62])
+    expect(points).toContainEqual([488, 338])
+    for (const [x, y] of points) {
+      expect(x).toBeGreaterThan(100)
+      expect(x).toBeLessThan(500)
+      expect(y).toBeGreaterThan(50)
+      expect(y).toBeLessThan(350)
+    }
+  })
+
+  it('counts a menu that only reaches over the page\'s edge as over it', () => {
+    const page = { left: 100, top: 50, right: 500, bottom: 350 }
+    const box = (left: number, top: number, width: number, height: number) => ({ left, top, right: left + width, bottom: top + height, width, height })
+    // Over the left edge by a few pixels, where no checked point is.
+    expect(reachesOver(page, box(20, 200, 85, 60))).toBe(true)
+    expect(reachesOver(page, box(20, 200, 80, 60))).toBe(false)
+    expect(reachesOver(page, box(200, 10, 100, 40))).toBe(false)
+    expect(reachesOver(page, box(200, 340, 100, 40))).toBe(true)
+    // Something not drawn covers nothing.
+    expect(reachesOver(page, box(200, 200, 0, 0))).toBe(false)
+  })
+
+  it('counts only the part of a menu that is drawn', () => {
+    const page = { left: 500, top: 50, right: 900, bottom: 650 }
+    // A menu in the chat's scroller, whose box runs 40 px past the scroller's right edge and over the page.
+    const menu = { left: 380, top: 200, right: 540, bottom: 320 }
+    const scroller = { left: 100, top: 60, right: 490, bottom: 640 }
+    expect(reachesOver(page, clippedBox(menu, []))).toBe(true)
+    const drawn = clippedBox(menu, [scroller])
+    expect(drawn).toEqual({ left: 380, top: 200, right: 490, bottom: 320, width: 110, height: 120 })
+    expect(reachesOver(page, drawn)).toBe(false)
+    // Clipped away whole: nothing is drawn.
+    expect(clippedBox(menu, [{ left: 600, top: 0, right: 700, bottom: 100 }])).toMatchObject({ width: 0, height: 0 })
+  })
+
+  describe('the drawn part of a menu, by where it sits', () => {
+    // Just enough of a page for drawnBox's walk: each node has its box, its position and overflow, and what it's placed against.
+    class Node {
+      parentElement: Node | null = null
+      offsetParent: Node | null = null
+      constructor(
+        readonly box: { left: number; top: number; right: number; bottom: number },
+        readonly style: { position: string; overflowX: string; overflowY: string }
+      ) {}
+      getBoundingClientRect() {
+        return this.box
+      }
+    }
+    const plain = { position: 'static', overflowX: 'visible', overflowY: 'visible' }
+    const body = new Node({ left: 0, top: 0, right: 1400, bottom: 900 }, plain)
+    const under = (parent: Node, node: Node, against: Node = parent) => {
+      node.parentElement = parent
+      node.offsetParent = against
+      return node
+    }
+    const page = { left: 760, top: 150, right: 1340, bottom: 850 }
+    const stub = () => {
+      vi.stubGlobal('HTMLElement', Node)
+      vi.stubGlobal('document', { body, documentElement: null })
+      vi.stubGlobal('getComputedStyle', (node: Node) => node.style)
+    }
+    afterEach(() => vi.unstubAllGlobals())
+
+    it('cuts a menu placed inside the chat\'s scroller at the scroller\'s edge', () => {
+      stub()
+      const scroller = under(body, new Node({ left: 500, top: 60, right: 735, bottom: 700 }, { position: 'static', overflowX: 'auto', overflowY: 'auto' }))
+      const message = under(scroller, new Node({ left: 520, top: 200, right: 720, bottom: 260 }, { ...plain, position: 'relative' }))
+      // Absolute against the message, which sits in the scroller: its box runs 109 px past the scroller and over the page.
+      const menu = under(message, new Node({ left: 640, top: 230, right: 844, bottom: 330 }, { ...plain, position: 'absolute' }), message)
+      const drawn = drawnBox(menu as unknown as Element)
+      expect(drawn).toMatchObject({ left: 640, right: 735, width: 95 })
+      expect(reachesOver(page, drawn)).toBe(false)
+    })
+
+    it('leaves a fixed menu whole, whatever it sits in', () => {
+      stub()
+      const scroller = under(body, new Node({ left: 500, top: 60, right: 735, bottom: 700 }, { position: 'static', overflowX: 'auto', overflowY: 'auto' }))
+      const menu = under(scroller, new Node({ left: 680, top: 230, right: 844, bottom: 330 }, { ...plain, position: 'fixed' }))
+      const drawn = drawnBox(menu as unknown as Element)
+      expect(drawn).toMatchObject({ left: 680, right: 844, width: 164 })
+      expect(reachesOver(page, drawn)).toBe(true)
+    })
+
+    it('skips a scroller an absolute menu isn\'t placed against', () => {
+      stub()
+      // Placed against the body: the plain scroller between them doesn't clip it.
+      const scroller = under(body, new Node({ left: 500, top: 60, right: 735, bottom: 700 }, { position: 'static', overflowX: 'hidden', overflowY: 'hidden' }))
+      const menu = under(scroller, new Node({ left: 680, top: 230, right: 844, bottom: 330 }, { ...plain, position: 'absolute' }), body)
+      expect(reachesOver(page, drawnBox(menu as unknown as Element))).toBe(true)
+    })
+  })
+
+  it('shows the orb only while the bot\'s hands are on the browser', () => {
+    expect(botAtWork({ working: true, paused: false })).toBe(true)
+    expect(botAtWork({ working: true, paused: false, asking: true })).toBe(false)
+    expect(botAtWork({ working: true, paused: true })).toBe(false)
+    expect(botAtWork({ working: false, paused: false })).toBe(false)
+    expect(botAtWork(null)).toBe(false)
+  })
+
+  const browser = (over: Partial<BrowserState> = {}): BrowserState => ({
+    ...emptyBrowser(browserKey(HOST, 'work')),
+    tabs: [
+      { id: 't1', url: 'https://a.example/', title: 'A', loading: false, canGoBack: false, canGoForward: false },
+      { id: 't2', url: 'https://www.b.example/menu', title: '', loading: false, canGoBack: false, canGoForward: false }
+    ],
+    activeId: 't2',
+    ...over
+  })
+
+  it('sends the page on screen with a message, while the browser shows', () => {
+    expect(viewedPage(browser(), true, null)).toEqual({ url: 'https://www.b.example/menu', title: 'b.example' })
+    expect(viewedPage(browser({ activeId: 't1' }), true, null)).toEqual({ url: 'https://a.example/', title: 'A' })
+    // Closed beside the chat and not in a window of its own: the user isn't looking at it.
+    expect(viewedPage(browser(), false, null)).toBeNull()
+    expect(viewedPage(browser({ inWindow: true }), false, null)?.url).toBe('https://www.b.example/menu')
+    // Left out for this page, until another page is on screen.
+    expect(viewedPage(browser(), true, 'https://www.b.example/menu')).toBeNull()
+    expect(viewedPage(browser({ activeId: 't1' }), true, 'https://www.b.example/menu')?.url).toBe('https://a.example/')
+    expect(viewedPage(browser({ tabs: [], activeId: null }), true, null)).toBeNull()
+    expect(viewedPage(null, true, null)).toBeNull()
+  })
+
+  it("puts what the page menu's Ask picked in the draft", () => {
+    const ask = { key: 'k', url: 'https://a.example/', title: 'A' }
+    expect(askedDraft({ ...ask, selection: 'the heron' })).toEqual({ text: 'the heron' })
+    expect(askedDraft({ ...ask, link: 'https://b.example/' })).toEqual({ insert: 'https://b.example/' })
+    expect(askedDraft({ ...ask, image: 'https://a.example/p.png' })).toEqual({ insert: 'https://a.example/p.png' })
+    expect(askedDraft(ask)).toBeNull()
+  })
+
+  it('reports the page with the message, and a Linux PC as its surface', () => {
+    expect(reportBody('s1', 'abc', 'linux', 'typed', false, { url: 'https://a.example/', title: 'A', selection: 'the heron' })).toEqual({
+      session_id: 's1',
+      text_sha256: 'abc',
+      surface: 'linux',
+      input: 'typed',
+      browser: { url: 'https://a.example/', title: 'A', selection: 'the heron' }
+    })
+    expect(reportBody('s1', 'abc', 'mac', 'typed', false, { url: 'https://a.example/', title: '', selection: '' }).browser).toEqual({ url: 'https://a.example/' })
+    expect(reportBody('s1', 'abc', 'mac', 'typed', false, null)).not.toHaveProperty('browser')
+    // A chat whose bot has the browser says so with or without a page; one without it never does.
+    expect(reportBody('s1', 'abc', 'mac', 'typed', false, null, true)).toEqual({ session_id: 's1', text_sha256: 'abc', surface: 'mac', input: 'typed', shared_browser: true })
+    expect(reportBody('s1', 'abc', 'mac', 'typed', false, { url: 'https://a.example/', title: '', selection: '' }, true)).toMatchObject({ browser: { url: 'https://a.example/' }, shared_browser: true })
+    expect(reportBody('s1', 'abc', 'mac', 'typed', false, null)).not.toHaveProperty('shared_browser')
+    expect(surfaceFor('linux', ['turn-surface', 'turn-surface-linux'])).toBe('linux')
+    expect(surfaceFor('linux', ['turn-surface'])).toBeNull()
+  })
+})
+
+describe('a browser at its most tabs', () => {
+  const tabs = (count: number, byBot: number[] = []) => Array.from({ length: count }, (_, i) => ({ id: `t${i}`, byBot: byBot.includes(i) }))
+
+  it('has room below the limit', () => {
+    expect(tabToMakeRoom(tabs(MAX_TABS - 1), 't0')).toBeNull()
+  })
+
+  it('gives up the oldest tab the bot opened, else the oldest one', () => {
+    expect(tabToMakeRoom(tabs(MAX_TABS, [5, 9]), 't0')).toBe('t5')
+    expect(tabToMakeRoom(tabs(MAX_TABS), 't7')).toBe('t0')
+  })
+
+  it('keeps the tab on screen and the page whose window the new tab is', () => {
+    // A page opening a window: the page stays, whoever opened it.
+    expect(tabToMakeRoom(tabs(MAX_TABS, [0, 1]), 't0', 't1')).toBe('t2')
+    expect(tabToMakeRoom(tabs(MAX_TABS), 't0', 't1')).toBe('t2')
+    expect(tabToMakeRoom(tabs(2), 't0', 't1', 2)).toBeNull()
+  })
+})
+
+describe('the page menu’s Ask', () => {
+  it('goes to the window whose panel has the page, when it shows a chat with the bot', () => {
+    expect(askWindow([3, 8, 12], id => id === 8, 1)).toBe(8)
+  })
+
+  it('goes to one chat with the bot when the page is in a window of its own, never to all of them', () => {
+    expect(askWindow([3, 8, 12], () => false, 1)).toBe(3)
+  })
+
+  it('goes to the app’s first window when no chat with the bot is open', () => {
+    expect(askWindow([], () => false, 1)).toBe(1)
+    expect(askWindow([], () => false)).toBeUndefined()
+  })
+})

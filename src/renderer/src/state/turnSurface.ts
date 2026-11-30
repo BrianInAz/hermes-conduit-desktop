@@ -7,7 +7,15 @@
  * report, tried again after 1, 3 and 9 seconds, so the same words sent from
  * another app in that chat don't take its line; a send whose answer was only
  * lost keeps it. The routes are the dashboard's own, never a profile's.
+ *
+ * A message sent with the shared browser open beside the chat carries the
+ * page on screen too (its address, its title and what's selected on it), so
+ * the bot knows what "this page" is without being told (Eric, 2026-11-29).
+ * A message no page goes with still says its chat has that browser: a bot
+ * asked to use it with nothing open said it had no browser tools until a
+ * page went with a message (Hermes defers them, so they aren't in its list).
  */
+import type { BrowserViewing } from '../../../shared/sharedBrowser'
 import { gateway, GatewayError } from '../gateway'
 import { STATUS_PATH, pluginStatus } from './plugin'
 
@@ -18,7 +26,7 @@ export const DISCARD_RETRY_MS = [1000, 3000, 9000]
 /** How long a capabilities answer stands before it's read again. */
 const CAPABILITIES_MS = 10 * 60_000
 
-export type Surface = 'mac' | 'windows'
+export type Surface = 'mac' | 'windows' | 'linux'
 export type Input = 'typed' | 'spoken'
 
 /** The surface this computer reports, or null when the plugin wouldn't take it. */
@@ -26,6 +34,7 @@ export function surfaceFor(platform: string, capabilities: string[]): Surface | 
   if (!capabilities.includes('turn-surface')) return null
   if (platform === 'darwin') return 'mac'
   if (platform === 'win32' && capabilities.includes('turn-surface-windows')) return 'windows'
+  if (platform === 'linux' && capabilities.includes('turn-surface-linux')) return 'linux'
   return null
 }
 
@@ -34,10 +43,54 @@ export async function sha256Hex(text: string): Promise<string> {
   return Array.from(hash, b => b.toString(16).padStart(2, '0')).join('')
 }
 
-export function reportBody(sessionId: string, digest: string, surface: Surface, input: Input, heard: boolean): Record<string, unknown> {
+export function reportBody(sessionId: string, digest: string, surface: Surface, input: Input, heard: boolean, browser?: BrowserViewing | null, sharedBrowser = false): Record<string, unknown> {
   const body: Record<string, unknown> = { session_id: sessionId, text_sha256: digest, surface, input }
   if (heard && input !== 'spoken') body.heard = true
+  // The chat's bot has the shared browser, page or no page (a plugin before 0.211.3 ignores the key).
+  if (sharedBrowser) body.shared_browser = true
+  if (browser?.url) body.browser = { url: browser.url, ...(browser.title ? { title: browser.title } : {}), ...(browser.selection ? { selection: browser.selection } : {}) }
   return body
+}
+
+/** How long a send waits to hear what the shared browser shows. */
+export const VIEWING_WAIT_MS = 300
+
+/**
+ * A chat this window shows whose bot has a shared browser: the chat's live
+ * session as it stands, its bot's browser, and whether the page on screen in
+ * it goes with the chat's messages (the composer's Viewing chip; without,
+ * they go alone, as when the page is left out or no browser shows). The
+ * session is asked for at each send: a new chat's is made by its first send,
+ * which reports before the page has drawn again.
+ */
+export interface TurnBrowser {
+  session: () => string | null
+  key: string
+  page: boolean
+}
+
+const browsers = new Set<TurnBrowser>()
+
+/** The chat's messages say its bot has this browser, until the returned call. */
+export function addTurnBrowser(browser: TurnBrowser): () => void {
+  browsers.add(browser)
+  return () => {
+    browsers.delete(browser)
+  }
+}
+
+/** The shared browser of the chat whose live session this is, if a chat here has one. */
+export function turnBrowserOf(sessionId: string): TurnBrowser | null {
+  for (const browser of browsers) if (browser.session() === sessionId) return browser
+  return null
+}
+
+/** The page a message from this chat goes with, read as it's sent: its address, its title and what's selected on it. */
+async function viewingFor(browser: TurnBrowser | null, capabilities: string[]): Promise<BrowserViewing | null> {
+  if (!browser?.page || !capabilities.includes('turn-surface-browser')) return null
+  const key = browser.key
+  const read = window.conduit.browser.viewing(key).catch(() => null)
+  return Promise.race([read, new Promise<null>(resolve => setTimeout(() => resolve(null), VIEWING_WAIT_MS))])
 }
 
 /** A send Hermes refused (it answered with an error), so no turn of it is coming; a timeout or a dropped socket may have delivered it. */
@@ -75,10 +128,13 @@ export function setTurnSurfaceHost(next: string): void {
 
 /** Reports where `text` was sent from, ending once the plugin answered or 600 ms passed. */
 export async function reportTurnSurface(sessionId: string, text: string, input: Input, heard: boolean): Promise<void> {
+  // Read now, as the send starts: the chat may show another by the time the plugin's capabilities are in.
+  const browser = turnBrowserOf(sessionId)
   const report = (async () => {
-    const surface = surfaceFor(window.conduit.platform, await pluginCapabilities(host))
+    const capabilities = await pluginCapabilities(host)
+    const surface = surfaceFor(window.conduit.platform, capabilities)
     if (!surface) return
-    const body = reportBody(sessionId, await sha256Hex(text), surface, input, heard)
+    const body = reportBody(sessionId, await sha256Hex(text), surface, input, heard, await viewingFor(browser, capabilities), !!browser)
     await gateway.http('POST', TURN_SURFACE_PATH, body, 5_000)
   })().catch(() => undefined)
   await Promise.race([report, new Promise(resolve => setTimeout(resolve, REPORT_WAIT_MS))])

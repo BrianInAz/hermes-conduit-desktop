@@ -29,7 +29,7 @@ import { blockquote, copyableReply, excerpt, parseReplyEnvelope, sameQuotedText,
 import { BoardFollowUps, BoardView } from './BoardView'
 import { placeBoards, sameBoards, type PlacedBoard } from '../state/boards'
 import { DEFAULT_DISPLAY, type ChatDisplay } from '../state/display'
-import { orbForTool, toolTitle } from '../state/liveDoing'
+import { liveDoing, orbForDoing, orbForTool, toolItemTitle } from '../state/liveDoing'
 import { readAloud, stopReading, useReadingKey } from '../state/readAloud'
 import { VOICE_FILE_PREFIX, parseVoiceMessage } from '../state/voice'
 import { foldRuns, isStep, span, spanText, type Row } from '../state/runs'
@@ -935,7 +935,7 @@ const Item = memo(function Item({
           </span>
           <span className="card-body">
             <span className="card-title">
-              {sentTo ? (done ? t('Messaged {name}', { name: sentTo }) : t('Messaging {name}…', { name: sentTo })) : toolTitle(item.name, done)}{' '}
+              {sentTo ? (done ? t('Messaged {name}', { name: sentTo }) : t('Messaging {name}…', { name: sentTo })) : toolItemTitle(item)}{' '}
               {item.durationS != null ? <span className="time">{item.durationS.toFixed(1)}s</span> : null}
             </span>
             {sent?.message ? (
@@ -1710,10 +1710,11 @@ export function Transcript({
           ))}
           {state.running && (state.status || state.items[state.items.length - 1]?.kind === 'user') ? (
             // Hermes' own status, else Thinking… until the reply's first step or word arrives, so a sent
-            // message never sits there with nothing under it.
+            // message never sits there with nothing under it. Its words and orb are the Bots line's
+            // (liveDoing, orbForDoing), so the two never disagree.
             <div className="status-line" role="status">
-              <Orb state={state.status ? 'working' : 'composing'} />
-              {state.status || t('Thinking…')}
+              <Orb state={orbForDoing(liveDoing(state.items, state.status))} />
+              {liveDoing(state.items, state.status)}
             </div>
           ) : null}
         </div>

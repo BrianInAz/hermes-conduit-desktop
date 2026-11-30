@@ -22,9 +22,9 @@ import { mentionCandidates, withMentionNote, withoutMentionNote } from '../state
 import { clearExpired } from '../state/expiredQuestions'
 import { isResetCommand, looksLikeSlashCommand } from '../state/slash'
 import { cleanTitle } from '../state/text'
-import { notificationsEnabled, requestNotification, turnNotification, TurnReplies, type NotificationSpec } from '../state/notifications'
+import { notificationsEnabled, placedNotification, requestNotification, turnNotification, TurnReplies, type NotificationSpec } from '../state/notifications'
 import { readMuted } from '../state/chatMute'
-import { keptQuiet } from '../state/quietTurns'
+import { turnDecision } from '../state/quietTurns'
 import { gateway } from '../gateway'
 
 import type { StagedAttachment } from '../state/attachments'
@@ -55,6 +55,8 @@ import { PanelTabs, workCount, type PanelTab } from './PanelTabs'
 import { ArtifactsPanel } from './ArtifactsPanel'
 import { FilesPanel } from './FilesPanel'
 import { ColumnDivider } from './ColumnDivider'
+import { SharedBrowserPanel } from './SharedBrowser'
+import { BROWSER_COLUMN, askedDraft, shownBrowserWidth, useChatBrowser } from '../state/sharedBrowser'
 import { FileLinks } from './Markdown'
 import { WorkLinks, type WorkLinkActions } from './WorkLinkCard'
 import { revealMessage } from './Transcript'
@@ -203,6 +205,7 @@ function WindowChat({ request, status }: { request: ChatWindowRequest; status: C
     olderRows,
     seekRow,
     react,
+    liveSession,
     noteCorrection
   } = useChat(request.fresh ? null : request.id, profile, status.sessionAuthority === true, connected, botChat, undefined, host)
   // A turn of the chat running in the gateway, on hermes dashboard, and the gateway's queue (liveWork.ts).
@@ -274,16 +277,45 @@ function WindowChat({ request, status }: { request: ChatWindowRequest; status: C
     if (botChat || (chatId && work.snapshot && !openWorkItem)) readResolvedWork()
   }, [botChat, chatId, work.snapshot, openWorkItem, readResolvedWork])
   const workHere = botChat || !!workItem
+  // The bot's browser (Eric, 2026-11-29): its own tabs and sign-ins, per dashboard and profile, the same in every chat with it.
+  const browserBot = useMemo(() => (host ? { host, profile: profile ?? 'default', botName: botTitle } : null), [host, profile, botTitle])
   const panelTabs: PanelTab[] = [
     ...(workHere && (work.snapshot || work.error) ? (['work'] as const) : []),
     ...(chatId ? (['chat'] as const) : []),
-    ...(chat.cwd ? (['files'] as const) : [])
+    ...(chat.cwd ? (['files'] as const) : []),
+    ...(browserBot ? (['browser'] as const) : [])
   ]
   const shownTab = panelOpen && panelTabs.includes(panelOpen) ? panelOpen : null
-  const openTab = useCallback((tab: PanelTab | null) => {
-    if (tab) lastTab.current = tab
-    setPanelOpen(tab)
-  }, [])
+  const openTab = useCallback(
+    (tab: PanelTab | null) => {
+      // A docked chat is a frame in the main window, where a page can't be laid: its bot's browser opens in its own window.
+      if (tab === 'browser' && docked) {
+        if (browserBot) window.conduit.browser.openWindow(browserBot)
+        return
+      }
+      if (tab) lastTab.current = tab
+      setPanelOpen(tab)
+    },
+    [docked, browserBot]
+  )
+  const sendRef = useRef<((text: string) => Promise<unknown>) | null>(null)
+  const chatBrowser = useChatBrowser({
+    bot: browserBot,
+    sessionId: chat.liveId ?? null,
+    liveSession,
+    panelShown: shownTab === 'browser',
+    onReveal: () => openTab('browser'),
+    onAsk: ask => {
+      const draft = askedDraft(ask)
+      if (draft) setQuote(quoteRequest(draft))
+      window.focus()
+      requestAnimationFrame(() => pane.current?.querySelector<HTMLTextAreaElement>('textarea')?.focus())
+    },
+    // An "allow" given after the bot stopped waiting goes to it as the user's message, the way they'd have typed it.
+    onGoAhead: text => void sendRef.current?.(text)
+  })
+  const [browserStored, setBrowserStored] = useState(() => readWidth(BROWSER_COLUMN))
+  const [browserLive, setBrowserLive] = useState<number | null>(null)
   const workDot = workHere ? workCount(work.snapshot) : null
   const panelTabBar = shownTab && panelTabs.length > 1 ? <PanelTabs tabs={panelTabs} shown={shownTab} onPick={openTab} work={work.snapshot} /> : null
   // The panel's width, dragged by the line beside it and kept on this device, as the main window's.
@@ -296,6 +328,7 @@ function WindowChat({ request, status }: { request: ChatWindowRequest; status: C
     return () => window.removeEventListener('resize', resized)
   }, [])
   const panelWidth = shownWindowPanelWidth(panelLive ?? panelStored, windowWidth)
+  const browserWidth = shownBrowserWidth(browserLive ?? browserStored, windowWidth)
   // A file path in a reply opens in the Files tab.
   const [reveal, setReveal] = useState<{ path: string; id: number } | null>(null)
   const cwd = chat.cwd
@@ -515,8 +548,8 @@ function WindowChat({ request, status }: { request: ChatWindowRequest; status: C
         else
           void Promise.all([
             readMuted(muteHttp, { id: ref.storedId, title: ref.title ?? '', pinned: false, profile: ref.profile ?? undefined }),
-            keptQuiet(muteHttp, [ref.storedId], [ref.profile ?? undefined], end.startedAt)
-          ]).then(([muted, quiet]) => muted || quiet || void notify(spec))
+            turnDecision(muteHttp, [ref.storedId], [ref.profile ?? undefined], end.startedAt)
+          ]).then(([muted, decision]) => muted || decision.quiet || void notify(placedNotification(spec, decision.place, ref)))
       }),
     [notify]
   )
@@ -598,6 +631,7 @@ function WindowChat({ request, status }: { request: ChatWindowRequest; status: C
     },
     [botChat, docked, command, commands, notice, send, roster.bots, profile, botTitle, chat.liveId]
   )
+  sendRef.current = onSend
 
   // A window's chat has no list row beside it, so its header's menu (issue 448) renames and deletes it here. A bot's
   // one chat and a workstream keep their names and aren't deleted from a list either; a docked chat is its dashboard's.
@@ -634,7 +668,7 @@ function WindowChat({ request, status }: { request: ChatWindowRequest; status: C
       : undefined
 
   return (
-    <div className="chat-window-page" style={panelWidth !== null ? ({ '--panel-width': `${panelWidth}px` } as CSSProperties) : undefined}>
+    <div className="chat-window-page" style={{ ...(panelWidth !== null ? { '--panel-width': `${panelWidth}px` } : {}), '--browser-width': `${browserWidth}px` } as CSSProperties}>
       <main className="chat chat-window-chat" ref={pane} aria-label={title}>
         <ChatHeader
           title={title}
@@ -800,6 +834,7 @@ function WindowChat({ request, status }: { request: ChatWindowRequest; status: C
           }}
         />
         <Composer
+          browserPage={chatBrowser.viewing}
           sendNow={sendNow}
           placeholder={t('Message {name}…', { name: botTitle })}
           quote={quote}
@@ -840,7 +875,20 @@ function WindowChat({ request, status }: { request: ChatWindowRequest; status: C
           mentionBots={mentionBots}
         />
       </main>
-      {shownTab ? (
+      {shownTab === 'browser' ? (
+        <ColumnDivider
+          label={t('Browser width')}
+          bounds={BROWSER_COLUMN}
+          sign={-1}
+          width={browserWidth}
+          onLive={setBrowserLive}
+          onCommit={width => {
+            setBrowserLive(null)
+            setBrowserStored(width)
+            writeWidth(BROWSER_COLUMN, width)
+          }}
+        />
+      ) : shownTab ? (
         <ColumnDivider
           label={t('Side panel width')}
           bounds={PANEL_COLUMN}
@@ -889,6 +937,8 @@ function WindowChat({ request, status }: { request: ChatWindowRequest; status: C
           onClose={() => openTab(null)}
           tabs={panelTabBar}
         />
+      ) : shownTab === 'browser' && browserBot ? (
+        <SharedBrowserPanel bot={browserBot} tabs={panelTabBar} onClose={() => openTab(null)} />
       ) : null}
     </div>
   )

@@ -14,7 +14,7 @@ import { connectionFrom, connectionOwner, type ConnectionCard } from './connecti
 import { isRuntimeGone } from './runtimeGone'
 import { gateway, GatewayError } from '../gateway'
 import { forgetTranscripts, keepTranscript, keptOlderAt, keptTranscript, keyOf } from './transcriptCache'
-import { addChatNote, chatNotes, rememberChatNotes, withChatNotes } from './chatNotes'
+import { addChatNote, chatNotes, rememberChatNotes, withChatNotes, withoutResetReceipts } from './chatNotes'
 import { TranscriptStore } from './transcriptStore'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { contextFromUsage, parseBreakdown, type ContextWindow } from './context'
@@ -55,6 +55,7 @@ import {
   type HistoryRow,
   type TranscriptItem,
   type TranscriptState,
+  type UserItem,
   sideAgentAnswer
 } from './transcript'
 import type { GatewayEventMessage } from '../../../shared/ipc'
@@ -72,7 +73,20 @@ import { isResumeTooLong, LONG_CHAT_PAGE, LONG_CHAT_PAGES, mergedOlderAt, newest
 import { knownChatLength, noteChatLength } from './chatLength'
 import { sendIntoRunningTurn } from './busyMode'
 import { turnControl } from './turnControl'
-import { CATCH_UP_FOCUS_MS, CATCH_UP_RELOAD_MS, CATCH_UP_SETTLE_MS, catchUpStep, newestRowId, readOver, tipOf } from './chatCatchUp'
+import {
+  CATCH_UP_FOCUS_MS,
+  CATCH_UP_RELOAD_MS,
+  CATCH_UP_SETTLE_MS,
+  catchUpStep,
+  drawFromElsewhere,
+  ELSEWHERE_READS_MS,
+  messageStartingTurn,
+  newestRowId,
+  readOver,
+  rowsForElsewhere,
+  startsElsewhere,
+  tipOf
+} from './chatCatchUp'
 
 type Action =
   | { type: 'reset'; state: TranscriptState }
@@ -96,6 +110,8 @@ type Action =
   | { type: 'older'; items: TranscriptItem[] }
   | { type: 'output'; command?: string; text: string; format: 'plain' | 'markdown' }
   | { type: 'notice'; text: string; tone?: 'error' | 'info' }
+  /** Another app's message, read from the stored rows, where the turn it began starts (chatCatchUp.ts). */
+  | { type: 'fromElsewhere'; item: UserItem; tip: number | null }
 
 /** The boards and tool details a chat's history showed: session.resume leaves the tool answers out, its REST transcript has them. */
 const NO_IDS: ReadonlySet<string> = new Set()
@@ -257,6 +273,10 @@ function reducer(state: TranscriptState, action: Action): TranscriptState {
   switch (action.type) {
     case 'reset':
       return action.state
+    case 'fromElsewhere': {
+      const next = drawFromElsewhere(state, action.item, action.tip)
+      return typeof next === 'string' ? state : next
+    }
     case 'boards':
       return attachBoards(state, action.answers, action.args, action.names)
     case 'event':
@@ -531,6 +551,9 @@ export function useChat(storedId: string | null, profile: string | undefined, se
   const catchingUp = useRef(false)
   /** A replay gap that landed while the chat was busy: it is read again once it isn't. */
   const gapPending = useRef(false)
+  /** The read for the message of a turn another app started (chatCatchUp.ts); a newer one replaces it. */
+  const elsewhereRead = useRef(0)
+  const readFromElsewhere = useRef(() => {})
   const chatRef = useRef(chat)
   chatRef.current = chat
   notesKey.current = chat.storedId ? keyOf(chat.storedId, profile, host) : null
@@ -570,7 +593,7 @@ export function useChat(storedId: string | null, profile: string | undefined, se
   /** Leaving a chat keeps its transcript for coming back, and its notes for every read after (chatNotes.ts). */
   const leaveChat = (id: string) => {
     rememberChatNotes(keyOf(id, profile, host), transcriptRef.current)
-    keepTranscript(id, profile, transcriptRef.current, host, olderNow.current)
+    keepTranscript(id, profile, withoutResetReceipts(transcriptRef.current), host, olderNow.current)
   }
 
   // Resume when the chat (or the connection) changes.
@@ -766,6 +789,8 @@ export function useChat(storedId: string | null, profile: string | undefined, se
           if (typeof title === 'string') setChat(c => ({ ...c, title }))
           return
         }
+        // A turn another app started: Hermes doesn't say what was typed, so it's read in (hermes-conduit 3553).
+        if (event.type === 'message.start' && startsElsewhere(transcriptRef.current)) readFromElsewhere.current()
         // What a turn followed here stores isn't news to this chat (chatCatchUp.ts).
         followedLive.current = true
         if (STREAMING_DELTAS.has(event.type)) {
@@ -951,6 +976,50 @@ export function useChat(storedId: string | null, profile: string | undefined, se
       catchingUp.current = false
     }
   }, [profile, reloadHistory])
+
+  /**
+   * Reads the message of a turn another app started from the newest stored rows, a moment after the
+   * start and again while it isn't stored yet, and draws it where the turn began (chatCatchUp.ts).
+   */
+  readFromElsewhere.current = () => {
+    const stored = chatRef.current.storedId
+    const live = liveId.current
+    if (!stored || !live) return
+    const ticket = ++elsewhereRead.current
+    const sameChat = () =>
+      ticket === elsewhereRead.current && !gone.current && liveId.current === live && chatRef.current.storedId === stored
+    // Not drawn while the turn ran (it ended first, or its message never showed in time): the turn's
+    // end must read the chat again rather than adopt its rows unread, so the message still comes in.
+    const readAtEnd = () => {
+      gapPending.current = true
+      // The turn's own end may have passed already: read now (catchUp waits out a chat still busy), and
+      // again while it answers a wait (another read was running), so the read isn't dropped.
+      const read = () => {
+        if (!sameChat() || !gapPending.current) return
+        void catchUp().then(again => {
+          if (again !== null) setTimeout(read, again)
+        })
+      }
+      if (!transcriptRef.current.running) read()
+    }
+    void (async () => {
+      for (const wait of ELSEWHERE_READS_MS) {
+        await new Promise(resolve => setTimeout(resolve, wait))
+        if (!sameChat()) return
+        if (!transcriptRef.current.running) return readAtEnd()
+        const rows = await rowsForElsewhere((method, path) => gateway.http(method, path), stored, profile).catch(() => null)
+        if (!sameChat()) return
+        if (!transcriptRef.current.running) return readAtEnd()
+        const item = rows && messageStartingTurn(rows)
+        if (!item) continue
+        const next = drawFromElsewhere(transcriptRef.current, item, drawnTip.current)
+        if (next === 'notYet') continue
+        if (next !== 'shown') dispatch({ type: 'fromElsewhere', item, tip: drawnTip.current })
+        return
+      }
+      if (sameChat()) readAtEnd()
+    })()
+  }
 
   // The store moved, or the window came forward: rows written elsewhere are read in.
   useEffect(() => {
@@ -1798,7 +1867,11 @@ export function useChat(storedId: string | null, profile: string | undefined, se
     [sessionAuthority, transcriptRef, reloadHistory]
   )
 
+  /** The chat's live session as it stands: a new chat's is set as its first send makes it, before `chat.liveId` draws. */
+  const liveSession = useCallback(() => liveId.current, [])
+
   return {
+    liveSession,
     /**
      * Whether the chat has stored rows before the ones it holds. While it opens, that isn't
      * read yet: a chat long enough to open on its newest page, or one whose length isn't

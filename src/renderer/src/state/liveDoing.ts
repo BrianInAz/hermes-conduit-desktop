@@ -1,6 +1,6 @@
 import { t } from '../../../shared/i18n'
 import type { OrbState } from '../vendor/thinking-orbs/engine.js'
-import type { TranscriptItem } from './transcript'
+import type { ToolItem, TranscriptItem } from './transcript'
 
 /** "terminal" → "Ran a command", the way the phone names its tool steps. */
 export function toolTitle(name: string, done: boolean): string {
@@ -14,6 +14,10 @@ export function toolTitle(name: string, done: boolean): string {
     web_search: [t('Searching the web'), t('Searched the web')],
     web_extract: [t('Reading a page'), t('Read a page')],
     browser_navigate: [t('Opening a page'), t('Opened a page')],
+    // Hermes' names for the shared browser beside the chat (shared/sharedBrowser.ts).
+    desktop_preview: [t('Using the browser'), t('Used the browser')],
+    drive_preview: [t('Using the browser'), t('Used the browser')],
+    annotate_preview: [t('Pointing at the page'), t('Pointed at the page')],
     memory: [t('Updating memory'), t('Updated memory')],
     todo: [t('Updating the plan'), t('Updated the plan')],
     delegate_task: [t('Handing off a task'), t('Handed off a task')]
@@ -24,23 +28,30 @@ export function toolTitle(name: string, done: boolean): string {
   return done ? words.charAt(0).toUpperCase() + words.slice(1) : `${words.charAt(0).toUpperCase()}${words.slice(1)}…`
 }
 
+/** A legacy alias may supply the title, never the dispatch/board identity. */
+export function toolItemTitle(item: ToolItem): string {
+  const name = item.name.trim() ? item.name : 'tool'
+  return toolTitle(name === 'tool' ? item.legacyTitleName ?? name : name, item.status === 'done')
+}
+
 /**
- * What a reply that's answering now is doing, for its bot's line in the Bots list (Eric, 2026-11-26):
- * the step it's running ("Running a command"), or Thinking… while it reasons; null otherwise, so the
- * line says Working rather than the chat's last message.
+ * The open reply's line, for the bot's line in the Bots list and the chat's own status line, so both
+ * say the same thing: Hermes' status when it sends one, Thinking… from the send until the first step
+ * or word arrives, else the newest running step or thought. Null lets the Bots line say Working
+ * rather than showing the chat's last message.
  */
-export function liveDoing(items: readonly TranscriptItem[]): string | null {
+export function liveDoing(items: readonly TranscriptItem[], status?: string | null): string | null {
+  if (status) return status
   for (let i = items.length - 1; i >= 0; i--) {
     const item = items[i]!
-    if (item.kind === 'user') return null
-    if (item.kind === 'tool' && item.status === 'running' && !item.board) return toolTitle(item.name, false)
+    if (item.kind === 'user') return i === items.length - 1 ? t('Thinking…') : null
+    if (item.kind === 'tool' && item.status === 'running' && !item.board) return toolItemTitle(item)
     if (item.kind === 'thinking' && item.streaming) return t('Thinking…')
     if (item.kind === 'assistant' && item.streaming) return null
   }
   return null
 }
 
-/** A background chat's step, as the plugin notes it (GET /live-steps: a phase, and a tool's category). */
 export function stepTitle(step: { phase: string; tool?: string | null }): string | null {
   if (step.phase === 'thinking') return t('Thinking…')
   if (step.phase === 'approval') return t('Needs approval')
