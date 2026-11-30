@@ -6535,33 +6535,44 @@ code.file-link:hover {
   min-width: 0;
 }
 
-.voice-call-orb {
+/* A call's level bars, the phone's V2 call screen (CallLevelBars.tsx): an
+   arch of thin bars over a soft glow, in the phase's colour (--tint). The
+   bars scale from their middle; only transform and opacity change. */
+.voice-call-bars {
+  position: relative;
   flex: none;
-  width: 18px;
-  height: 18px;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  width: 56px;
+  height: 32px;
+  transition: opacity 450ms ease-in-out;
+}
+
+.voice-call-bars::before {
+  content: '';
+  position: absolute;
+  inset: 2px -6px;
   border-radius: 50%;
-  background: var(--accent);
-  transition: transform 90ms linear;
+  background: var(--tint);
+  filter: blur(10px);
+  opacity: calc(0.18 + 0.14 * var(--breath, 0.5));
+  pointer-events: none;
 }
 
-.voice-call.phase-thinking .voice-call-orb,
-.voice-call.phase-hearing .voice-call-orb,
-.voice-call.phase-starting .voice-call-orb {
-  animation: voice-pulse 1.2s ease-in-out infinite;
+.voice-call-bar {
+  position: relative;
+  flex: 1;
+  height: 100%;
+  border-radius: 999px;
+  background: var(--tint);
+  transition: background-color 450ms ease-in-out;
 }
 
-.voice-call.phase-speaking .voice-call-orb {
-  animation: voice-speak 0.8s ease-in-out infinite;
-}
-
-.voice-call.phase-muted .voice-call-orb,
-.voice-call.phase-failed .voice-call-orb {
-  background: var(--text-4);
-}
-
-@keyframes voice-speak {
-  50% {
-    transform: scale(1.35);
+@media (prefers-reduced-motion: reduce) {
+  .voice-call-bars,
+  .voice-call-bar {
+    transition: none;
   }
 }
 
