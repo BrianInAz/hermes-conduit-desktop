@@ -215,23 +215,46 @@ function useWindowInFront(): boolean {
 
 const withProfile = (path: string, profile?: string) => (profile ? `${path}?profile=${encodeURIComponent(profile)}` : path)
 
-/** How often a docked chat asks whether the main window is in front while a turn runs. */
+/**
+ * How often a docked chat asks whether the main window is in front, while its pane is shown: between turns too, so
+ * a turn never starts from a stale answer and a turn's end doesn't let its last hold go before it runs out. A turn
+ * starting asks at once too, so the main window just brought to front counts from its first hold.
+ */
 const DOCKED_CHECK_MS = 5_000
 
 /** Whether the page is watched, by `watched` (a docked chat: the main window in front), asked while `asking`. */
-function useWatched(watched: (() => Promise<boolean>) | undefined, asking: boolean): boolean {
+function useWatched(watched: (() => Promise<boolean>) | undefined, asking: boolean, running: boolean): boolean {
   const [on, setOn] = useState(false)
+  const askNow = useRef<(() => void) | null>(null)
   useEffect(() => {
     if (!watched || !asking) return
     let live = true
-    const ask = () => void watched().then(v => live && setOn(v === true), () => live && setOn(false))
+    let inFlight = false
+    // One ask at a time: a stalled one doesn't pile others up behind it.
+    const ask = () => {
+      if (inFlight) return
+      inFlight = true
+      void watched()
+        .then(v => live && setOn(v === true), () => live && setOn(false))
+        .finally(() => {
+          inFlight = false
+        })
+    }
     ask()
+    askNow.current = ask
     const timer = setInterval(ask, DOCKED_CHECK_MS)
     return () => {
       live = false
+      askNow.current = null
       clearInterval(timer)
+      // Shown again, it starts from a fresh answer, never the last one: a stale yes would hold, then release.
+      setOn(false)
     }
   }, [watched, asking])
+  // A turn starting asks at once, so the main window just brought to front counts without waiting for the next ask.
+  useEffect(() => {
+    if (running) askNow.current?.()
+  }, [running])
   return on
 }
 
@@ -249,7 +272,7 @@ export function useChatOnScreen(
   watched?: () => Promise<boolean>
 ): void {
   const ownFront = useWindowInFront()
-  const dockedFront = useWatched(watched, running && shown && connected)
+  const dockedFront = useWatched(watched, shown && connected, running)
   const inFront = watched ? dockedFront : ownFront
   const holder = useRef<ChatOnScreenHolder | null>(null)
   const device = deviceFor(window.conduit.platform)
