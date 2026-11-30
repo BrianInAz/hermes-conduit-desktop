@@ -36,6 +36,7 @@ import { hasOwnMenu, pageMenuTemplate } from './editMenu'
 import { plainUserAgent } from './browserSignInRules'
 import { browserGoes, namesThisComputer } from './hostPageRules'
 import type { HandsPage } from './sharedBrowserHands'
+import { markLabel, marksFrom, marksScript, type MarkCommand, type PageMark } from './sharedBrowserMarks'
 
 const isMac = process.platform === 'darwin'
 
@@ -43,6 +44,11 @@ const isMac = process.platform === 'darwin'
 export function browserPartition(key: string): string {
   return `persist:conduit-browser-${createHash('sha256').update(key).digest('hex').slice(0, 24)}`
 }
+
+/** How long after a click the page is asked for its marks: the click's own handler has run by then. */
+const MARK_READ_MS = 60
+/** How long turning Mark on waits for a page that is still loading. */
+const MARK_READY_WAIT_MS = 3_000
 
 interface Tab {
   id: string
@@ -67,6 +73,10 @@ interface Tab {
   document?: number
   /** That document is in (not between two pages). */
   ready?: boolean
+  /** The user has Mark on in this tab's page: a click pins a mark instead of pressing. */
+  marking?: boolean
+  /** The user's marks on this tab's page, as the page last said them. */
+  marks?: PageMark[]
 }
 
 interface Presenter {
@@ -93,6 +103,8 @@ interface Workspace {
   still: string | null
   /** The window that has the page, as its panels were last told. */
   holder: number | null
+  /** A chat showing this browser can send the user's marks to its bot. */
+  canMark?: boolean
 }
 
 export interface SharedBrowserDeps {
@@ -104,6 +116,8 @@ export interface SharedBrowserDeps {
   onStill(contentsId: number, key: string, picture: string | null): void
   /** The user did something in a page (a key, a click, a scroll): the bot's hands give way. */
   onHumanInput?(key: string, tabId: string, kind: HumanInput): void
+  /** The user turned Mark on in the page on screen. */
+  onMarking?(key: string): void
   /** The user paused the bot in a browser, or let it go on. */
   onPaused?(key: string, paused: boolean): void
   /** The page menu's Ask: what the user picked on a page goes to the chat beside it. */
@@ -145,8 +159,17 @@ export class SharedBrowser {
       inWindow: space.windowContents !== null,
       working: space.working,
       paused: space.paused,
-      ...(space.asking ? { asking: true } : {})
+      ...(space.asking ? { asking: true } : {}),
+      ...(space.canMark ? { canMark: true } : {})
     }
+  }
+
+  /** A chat showing this browser said whether its plugin takes the user's marks: the bar has Mark, or not. */
+  setCanMark(key: string, canMark: boolean): void {
+    const space = this.space(key)
+    if (!!space.canMark === canMark) return
+    space.canMark = canMark
+    this.changed(space)
   }
 
   private tabState(tab: Tab): BrowserTab {
@@ -160,8 +183,58 @@ export class SharedBrowser {
       canGoBack: live?.navigationHistory.canGoBack() ?? false,
       canGoForward: live?.navigationHistory.canGoForward() ?? false,
       ...(tab.error ? { error: tab.error } : {}),
-      ...(tab.byBot ? { byBot: true } : {})
+      ...(tab.byBot ? { byBot: true } : {}),
+      ...(tab.marking ? { marking: true } : {}),
+      ...(tab.marks?.length ? { marks: tab.marks.map(mark => ({ n: mark.n, label: markLabel(mark) })) } : {})
     }
+  }
+
+  /** Whether the user is marking the page on screen: the bot presses nothing there meanwhile. */
+  marking(key: string): boolean {
+    const space = this.spaces.get(key)
+    return !!space && this.tab(space, space.activeId)?.marking === true
+  }
+
+  /** The user's marks on the page on screen, read from it now, for the message they go with. */
+  async marks(key: string): Promise<PageMark[]> {
+    const space = this.spaces.get(key)
+    const tab = space && this.tab(space, space.activeId)
+    if (!space || !tab || (!tab.marking && !tab.marks?.length)) return []
+    await this.markPage(space, tab, 'read')
+    return tab.marks ?? []
+  }
+
+  /** Turns Mark on in a tab's page, once the page is in: one still coming is given a moment, and has nothing to mark until then. */
+  private async markOn(space: Workspace, tab: Tab): Promise<void> {
+    for (let waited = 0; !tab.ready && waited < MARK_READY_WAIT_MS; waited += 100) await new Promise(resolve => setTimeout(resolve, 100))
+    // Still not in, closed, or no longer the page on screen: the keys stay where they were.
+    if (!tab.ready || !space.tabs.includes(tab) || space.activeId !== tab.id) return
+    // The bot's action in flight stops first: its clicks would land on the marking and pin marks of its own.
+    this.deps.onMarking?.(space.key)
+    // The page has the keys while it's marked, so Escape there ends it.
+    this.focusPage(space, tab)
+    await this.markPage(space, tab, 'on')
+  }
+
+  /** Tells a tab's page about its marks and takes its answer: what the page says is what the tab shows. */
+  private async markPage(space: Workspace, tab: Tab, command: MarkCommand, n?: number): Promise<void> {
+    const contents = tab.view?.webContents
+    const document = tab.document
+    let said: unknown = null
+    if (contents && !contents.isDestroyed() && tab.ready) {
+      try {
+        said = await contents.executeJavaScript(marksScript(command, n), false)
+      } catch {
+        // The page went away under the question: it has no marks.
+      }
+    }
+    // A page that moved on while it was asked took its marks with it.
+    if (!space.tabs.includes(tab) || tab.document !== document) return
+    const { on, marks } = marksFrom(said)
+    const changed = tab.marking !== on || JSON.stringify(tab.marks ?? []) !== JSON.stringify(marks)
+    tab.marking = on
+    tab.marks = marks
+    if (changed) this.changed(space)
   }
 
   private space(key: string): Workspace {
@@ -432,6 +505,19 @@ export class SharedBrowser {
     }
     const tab = this.tab(space, command.tabId)
     if (!tab) return
+    if (command.kind === 'marks-sent') {
+      // The tab the message's page was in, whichever is on screen by now.
+      if (tab.marking || tab.marks?.length) void this.markPage(space, tab, 'end')
+      return
+    }
+    if (command.kind === 'mark') {
+      void (command.on ? this.markOn(space, tab) : this.markPage(space, tab, 'off'))
+      return
+    }
+    if (command.kind === 'unmark') {
+      void this.markPage(space, tab, typeof command.n === 'number' ? 'remove' : 'end', command.n)
+      return
+    }
     if (command.kind === 'close') return this.close(key, tab.id)
     if (command.kind === 'activate') return this.activate(key, tab.id)
     if (command.kind === 'move') {
@@ -582,6 +668,12 @@ export class SharedBrowser {
       // What was pinned to the page before stops here, before the next page is in.
       tab.ready = false
       tab.document = ++this.documents
+      // The user's marks were on that page's things: they go with it.
+      if (tab.marking || tab.marks?.length) {
+        tab.marking = false
+        tab.marks = []
+        if (alive()) this.changed(space)
+      }
     })
     contents.on('dom-ready', () => {
       tab.ready = true
@@ -637,6 +729,12 @@ export class SharedBrowser {
     })
     contents.on('input-event', (_event, input) => {
       if (tab.sending) return
+      if (tab.marking) {
+        // A click pinned a mark or took one off, or Escape ended the marking: the page says which, once it has handled it.
+        if (input.type === 'mouseUp' || input.type === 'gestureTap' || input.type === 'keyUp') setTimeout(() => void this.markPage(space, tab, 'read'), MARK_READ_MS)
+        // A click that marks presses nothing in the page: it isn't the user using it.
+        if (input.type !== 'mouseWheel') return
+      }
       if (input.type === 'mouseDown' || input.type === 'gestureTap' || input.type === 'touchStart') this.deps.onHumanInput?.(space.key, tab.id, 'mouse')
       else if (input.type === 'mouseWheel' && Date.now() - (tab.wheeledAt ?? 0) > 700) this.deps.onHumanInput?.(space.key, tab.id, 'scroll')
     })

@@ -48,9 +48,20 @@ export function reportBody(sessionId: string, digest: string, surface: Surface, 
   if (heard && input !== 'spoken') body.heard = true
   // The chat's bot has the shared browser, page or no page (a plugin before 0.211.3 ignores the key).
   if (sharedBrowser) body.shared_browser = true
-  if (browser?.url) body.browser = { url: browser.url, ...(browser.title ? { title: browser.title } : {}), ...(browser.selection ? { selection: browser.selection } : {}) }
+  if (browser?.url) {
+    body.browser = {
+      url: browser.url,
+      ...(browser.title ? { title: browser.title } : {}),
+      ...(browser.selection ? { selection: browser.selection } : {}),
+      // What the user marked on the page, by number (the plugin's turn-surface-browser-marks).
+      ...(browser.marks?.length ? { marks: browser.marks } : {})
+    }
+  }
   return body
 }
+
+/** The plugin takes the user's marks on a page with a message. */
+export const MARKS_CAPABILITY = 'turn-surface-browser-marks'
 
 /** How long a send waits to hear what the shared browser shows. */
 export const VIEWING_WAIT_MS = 300
@@ -86,11 +97,90 @@ export function turnBrowserOf(sessionId: string): TurnBrowser | null {
 }
 
 /** The page a message from this chat goes with, read as it's sent: its address, its title and what's selected on it. */
+/**
+ * The page as this plugin takes it. One from before the marks would drop them, or refuse a report they made
+ * larger than it takes: they stay on the page (which has no Mark button there, sharedBrowser.ts canMark).
+ */
+export function viewingForPlugin(viewing: BrowserViewing | null, capabilities: string[]): BrowserViewing | null {
+  if (!viewing?.marks || capabilities.includes(MARKS_CAPABILITY)) return viewing
+  const { marks: _left, ...page } = viewing
+  return page
+}
+
 async function viewingFor(browser: TurnBrowser | null, capabilities: string[]): Promise<BrowserViewing | null> {
   if (!browser?.page || !capabilities.includes('turn-surface-browser')) return null
   const key = browser.key
-  const read = window.conduit.browser.viewing(key).catch(() => null)
+  const read = window.conduit.browser
+    .viewing(key)
+    .then(viewing => viewingForPlugin(viewing, capabilities))
+    .catch(() => null)
   return Promise.race([read, new Promise<null>(resolve => setTimeout(() => resolve(null), VIEWING_WAIT_MS))])
+}
+
+/**
+ * Whether the dashboard signed in to takes the user's marks with a message: a browser beside its chats has
+ * Mark. Null while that isn't known (no dashboard yet, or its plugin gave no answer), which says nothing:
+ * the browser keeps the Mark another window's chat gave it.
+ */
+export async function marksServed(): Promise<boolean | null> {
+  if (!host) return null
+  const list = await pluginCapabilities(host)
+  return list === UNREAD ? null : list.includes(MARKS_CAPABILITY)
+}
+
+/** The marks a report took to the plugin: which browser's, and on which of its tabs. */
+export interface SentMarks {
+  key: string
+  tabId: string
+}
+
+/** The marks that went with a report: none from a page without any, or to a plugin that takes none (they were left out of it). */
+export function marksReported(key: string, viewing: BrowserViewing | null, capabilities: string[]): SentMarks | null {
+  return viewing?.marks?.length && viewing.tabId && capabilities.includes(MARKS_CAPABILITY) ? { key, tabId: viewing.tabId } : null
+}
+
+/**
+ * Marks come down once their message has gone, on the tab they were read from, and never before: a send
+ * Hermes refused hands its words back to the composer, and its marks are still on the page for the next
+ * try. The report and the send end in either order (a send waits for its report 600 ms at most), so a
+ * send's marks are held here until both have: `start` as the report is made, `reported` with the marks it
+ * took, `gone` once Hermes has the message, `dropped` when it didn't go.
+ */
+export function sendsWithMarks(takeDown: (marks: SentMarks) => void) {
+  interface Send {
+    gone: boolean
+    marks: SentMarks | null
+  }
+  const sends = new Map<string, Send>()
+  return {
+    start(sessionId: string): Send {
+      const send: Send = { gone: false, marks: null }
+      sends.set(sessionId, send)
+      return send
+    },
+    reported(send: Send, marks: SentMarks | null): void {
+      if (!marks) return
+      if (send.gone) takeDown(marks)
+      else send.marks = marks
+    },
+    gone(sessionId: string): void {
+      const send = sends.get(sessionId)
+      if (!send) return
+      sends.delete(sessionId)
+      send.gone = true
+      if (send.marks) takeDown(send.marks)
+    },
+    dropped(sessionId: string): void {
+      sends.delete(sessionId)
+    }
+  }
+}
+
+const sends = sendsWithMarks(marks => window.conduit.browser.command(marks.key, { kind: 'marks-sent', tabId: marks.tabId }))
+
+/** Hermes took the message this chat reported: the marks that went with it come down. */
+export function turnSurfaceSent(sessionId: string): void {
+  sends.gone(sessionId)
 }
 
 /** A send Hermes refused (it answered with an error), so no turn of it is coming; a timeout or a dropped socket may have delivered it. */
@@ -99,6 +189,8 @@ export function refusedSend(error: unknown): boolean {
 }
 
 let capabilities: { host: string; at: number; list: Promise<string[]> } | null = null
+/** The list of a read that got no answer, which isn't a plugin with no capabilities. */
+const UNREAD: string[] = []
 
 /** The plugin's capabilities on this host, read once in a while. */
 function pluginCapabilities(host: string): Promise<string[]> {
@@ -111,7 +203,7 @@ function pluginCapabilities(host: string): Promise<string[]> {
     })
     .catch(() => {
       capabilities = null
-      return [] as string[]
+      return UNREAD
     })
   capabilities = { host, at: Date.now(), list }
   return list
@@ -130,18 +222,25 @@ export function setTurnSurfaceHost(next: string): void {
 export async function reportTurnSurface(sessionId: string, text: string, input: Input, heard: boolean): Promise<void> {
   // Read now, as the send starts: the chat may show another by the time the plugin's capabilities are in.
   const browser = turnBrowserOf(sessionId)
+  const send = sends.start(sessionId)
   const report = (async () => {
     const capabilities = await pluginCapabilities(host)
     const surface = surfaceFor(window.conduit.platform, capabilities)
     if (!surface) return
-    const body = reportBody(sessionId, await sha256Hex(text), surface, input, heard, await viewingFor(browser, capabilities), !!browser)
+    const viewing = await viewingFor(browser, capabilities)
+    const body = reportBody(sessionId, await sha256Hex(text), surface, input, heard, viewing, !!browser)
     await gateway.http('POST', TURN_SURFACE_PATH, body, 5_000)
+    // The user's marks went with this message: once Hermes has it they come down and Mark ends, so the page
+    // is the bot's to act on. A report that went without them keeps them for the next message.
+    if (browser) sends.reported(send, marksReported(browser.key, viewing, capabilities))
   })().catch(() => undefined)
   await Promise.race([report, new Promise(resolve => setTimeout(resolve, REPORT_WAIT_MS))])
 }
 
-/** Drops the report of a send Hermes refused, on the dashboard it was made on. */
+/** Drops the report of a send Hermes refused, on the dashboard it was made on. A send that failed any way keeps its marks. */
 export function discardTurnSurface(sessionId: string, text: string, error: unknown): void {
+  // Refused or only unanswered, the words are back in the composer: the page keeps its marks for the next send.
+  sends.dropped(sessionId)
   if (!refusedSend(error)) return
   const madeOn = host
   void (async () => {
