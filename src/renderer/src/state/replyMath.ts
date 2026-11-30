@@ -202,6 +202,20 @@ export function inlineMath(text: string): MathSpan[] {
     const latex = found < 0 ? '' : text.slice(from, found).trim()
     if (!latex || latex.length > MAXIMUM_LENGTH || isRefused(i, end)) {
       if (latex && holdsLink(i, end)) spentCloses.add(found)
+      // A label's own dollars stop the scan before the pair's close (`$$[a $y$ b](/help)$$`): the
+      // close right after the link is still that pair's, when it would have closed it (on the same
+      // line, and a single one not run into another dollar or a word).
+      if (found < 0) {
+        const link = inlineLinks.find(([s]) => s === from)
+        const after = link ? text[link[1] + open] : undefined
+        if (
+          link &&
+          !text.slice(from, link[1]).includes('\n') &&
+          text.slice(link[1], link[1] + open) === '$'.repeat(open) &&
+          (double || (after !== '$' && !isWordCharacter(after)))
+        )
+          spentCloses.add(link[1])
+      }
       i += open
       continue
     }
