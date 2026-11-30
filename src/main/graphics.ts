@@ -6,7 +6,7 @@
  * on its own and the choice applies from the next launch.
  */
 import { app } from 'electron'
-import { GpuLoopWatch, graphicsState, type GraphicsState } from '../shared/graphics'
+import { acceleratedAfter, GpuLoopWatch, graphicsState, type GraphicsState } from '../shared/graphics'
 import { chooseGraphics, graphicsChoice } from './settings'
 
 let runningAccelerated = true
@@ -19,9 +19,10 @@ export function applyGraphicsChoice() {
 
 export const currentGraphics = (): GraphicsState => graphicsState(graphicsChoice(), runningAccelerated)
 
+/** The switch's state after a change; one that couldn't be saved says so, and the switch stays as it was (desktop#821). */
 export function setGraphics(on: boolean): GraphicsState {
-  chooseGraphics(on ? 'on' : 'off')
-  return currentGraphics()
+  const saved = chooseGraphics(on ? 'on' : 'off')
+  return saved ? currentGraphics() : { ...currentGraphics(), saveFailed: true }
 }
 
 /** Starts Conduit again; an AppImage starts from its file, since its mount goes away with this process. */
@@ -43,13 +44,21 @@ export function watchGraphics(onChange: () => void) {
   app.on('before-quit', () => {
     quitting = true
   })
+  // A fall-back whose save failed keeps the watch fed though this launch now
+  // draws in software, so a later loop tries the save again (desktop#821).
+  // Otherwise a launch already in software (the user's off, or Conduit's)
+  // has nothing to watch: its GPU process's ends never change the choice.
+  let saveFailed = false
   app.on('child-process-gone', (_event, details) => {
-    if (!runningAccelerated) return
+    if (!runningAccelerated && !saveFailed) return
     const next = watch.processGone(details, quitting, Date.now())
-    if (next === 'nothing') return
+    if (acceleratedAfter(next)) return
+    saveFailed = next === 'fell-back'
     // This launch draws in software from here: Chromium's fallback, or the restart.
-    runningAccelerated = false
-    onChange()
+    if (runningAccelerated) {
+      runningAccelerated = false
+      onChange()
+    }
     if (next === 'restart') restartApp()
   })
 }

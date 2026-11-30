@@ -287,14 +287,25 @@ export function ArtifactsPanel({ profile, sessionIds, refreshKey, folder, onShow
     () => [...new Set((JSON.parse(others) as OtherStore[]).map(store => store.profile))].filter(p => p !== (profile ?? 'default')),
     [others, profile]
   )
+  // The saved sets read last were this dashboard's and profile's; a newer read wins over a slower older one.
+  const pinsRead = useRef({ id: 0, of: '' })
   const readSaved = useCallback(() => {
+    const of = `${here ?? ''}\u0000${profile ?? ''}`
+    const id = ++pinsRead.current.id
+    if (pinsRead.current.of !== of) {
+      // Another dashboard or profile: the last one's saved sets never show, nor answer a star, here (desktop#807, #808).
+      pinsRead.current.of = of
+      setSaved(null)
+      setOtherPins({})
+    }
+    const current = () => id === pinsRead.current.id
     const path = pinsPath(profile)
     const keep = answerKeeper(path)
     const kept = keptAnswer(path)
     if (kept !== undefined) {
       try {
         const rows = parsePins(kept)
-        setSaved(current => current ?? rows)
+        setSaved(prev => prev ?? rows)
       } catch {
         // A malformed kept answer waits for the host's read, like the other stores' branch.
       }
@@ -302,37 +313,41 @@ export function ArtifactsPanel({ profile, sessionIds, refreshKey, folder, onShow
     gateway
       .http('GET', path, undefined, 20_000)
       .then(r => {
+        if (!current()) return
         keep(r)
         setSaved(parsePins(r))
       })
-      .catch((e: unknown) => setSaved({ error: failure(e) }))
+      .catch((e: unknown) => current() && setSaved({ error: failure(e) }))
     // Each other store's saved set, in its own profile (the phone's reloadSaved), one after another.
     void (async () => {
       for (const other of otherProfiles) {
+        if (!current()) return
         const otherPath = pinsPath(other)
         const keepOther = answerKeeper(otherPath)
         const keptOther = keptAnswer(otherPath)
         if (keptOther !== undefined) {
           try {
             const rows = parsePins(keptOther)
-            setOtherPins(current => (other in current ? current : { ...current, [other]: rows }))
+            setOtherPins(prev => (other in prev ? prev : { ...prev, [other]: rows }))
           } catch {
             // A kept answer it can't read waits for the host's.
           }
         }
         try {
           const r = await gateway.http('GET', otherPath, undefined, 20_000)
+          if (!current()) return
           keepOther(r)
           const rows = parsePins(r)
-          setOtherPins(current => ({ ...current, [other]: rows }))
+          setOtherPins(prev => ({ ...prev, [other]: rows }))
         } catch (e) {
+          if (!current()) return
           // Unread, it keeps what it read last, or lists none, so its rows' stars still answer.
-          setOtherPins(current => (other in current ? current : { ...current, [other]: [] }))
+          setOtherPins(prev => (other in prev ? prev : { ...prev, [other]: [] }))
           console.warn(e)
         }
       }
     })()
-  }, [profile, otherProfiles])
+  }, [here, profile, otherProfiles])
   useEffect(() => readSaved(), [readSaved])
 
   const elsewhere = (item: ArtifactItem): KeptArtifact | null => ('dashboard' in item && typeof item.dashboard === 'string' ? (item as KeptArtifact) : null)
