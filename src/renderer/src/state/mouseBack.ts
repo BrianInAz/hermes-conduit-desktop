@@ -152,7 +152,12 @@ export interface SwipeGesture {
   y: number
   /** It went Back, or scrolled something sideways, so the rest of it does nothing more. */
   spent: boolean
+  /** Up-down travel since it was spent, from events mostly up or down: enough of it ends the swipe. */
+  rescroll: number
 }
+
+/** How far the fingers scroll up or down after a spent swipe before it ends; a stray glide frame isn't enough. */
+export const SWIPE_RESCROLL_PX = 60
 
 /**
  * Feeds one wheel event into the swipe it belongs to. `dx` is the fingers' sideways travel, negative to the
@@ -160,7 +165,8 @@ export interface SwipeGesture {
  * scroll with it. The swipe goes Back once, when the fingers have moved right far enough, mostly sideways, and
  * nothing under them scrolled: a swipe that scrolls a code block or the board never goes Back, even once that
  * reaches its left edge. A pause ends the swipe, so the glide after a Back can't go back a second time, and so
- * does turning sideways from an up-down scroll, so a swipe straight after scrolling the chat still counts.
+ * does turning sideways from an up-down scroll, so a swipe straight after scrolling the chat still counts, even
+ * when that scroll followed another swipe without lifting the fingers.
  */
 export function swipeStep(
   gesture: SwipeGesture | null,
@@ -168,11 +174,14 @@ export function swipeStep(
 ): { gesture: SwipeGesture; back: boolean } {
   const sideways = Math.abs(event.dx) > Math.abs(event.dy)
   const turned = !!gesture && !gesture.spent && sideways && gesture.y > Math.abs(gesture.x)
-  const fresh = !gesture || turned || event.at - gesture.at > SWIPE_GAP_MS
+  // After a Back or a sideways scroll, the fingers scrolling up or down again, far enough, end that swipe.
+  const upDown = Math.abs(event.dy) > Math.abs(event.dx) ? Math.abs(event.dy) : 0
+  const rescrolled = !!gesture && gesture.spent && gesture.rescroll + upDown >= SWIPE_RESCROLL_PX
+  const fresh = !gesture || turned || rescrolled || event.at - gesture.at > SWIPE_GAP_MS
   const next: SwipeGesture = fresh
-    ? { at: event.at, x: 0, y: 0, spent: false }
+    ? { at: event.at, x: 0, y: 0, spent: false, rescroll: 0 }
     : { ...gesture, at: event.at }
-  if (next.spent) return { gesture: next, back: false }
+  if (next.spent) return { gesture: { ...next, rescroll: next.rescroll + upDown }, back: false }
   if (event.dx < 0 && event.scrolls) return { gesture: { ...next, spent: true }, back: false }
   next.x += event.dx
   next.y += Math.abs(event.dy)
@@ -204,6 +213,15 @@ export function scrollsToward(
     if (overflow === 'auto' || overflow === 'scroll' || at === root) return true
   }
   return false
+}
+
+/**
+ * A wheel's sideways delta as the fingers' travel (negative to the right), and which way the content would scroll
+ * with it: under Natural scrolling a swipe right scrolls the content left and arrives as negative deltaX; without
+ * it, as positive deltaX scrolling right.
+ */
+export function swipeAxis(deltaX: number, natural: boolean): { dx: number; toward: 'left' | 'right' } {
+  return natural ? { dx: deltaX, toward: 'left' } : { dx: -deltaX, toward: 'right' }
 }
 
 const overflowX = (element: Scroller): string => getComputedStyle(element as Element).overflowX
@@ -252,23 +270,35 @@ export function installMouseBack(): void {
     let swipe: SwipeGesture | null = null
     // Without Natural scrolling a swipe right scrolls right, so its deltaX turns positive. Read again on focus,
     // since the setting may have changed while Conduit was in the background.
-    let natural = true
-    const readNatural = () => void window.conduit?.naturalScroll?.().then(on => (natural = on), () => undefined)
+    // Unknown until the first read answers; a swipe before then is left alone rather than read the wrong way.
+    let natural: boolean | null = window.conduit ? null : true
+    // Reads can overlap on quick refocuses; only the newest one's answer counts.
+    let reads = 0
+    const readNatural = () => {
+      const read = ++reads
+      void window.conduit?.naturalScroll?.().then(
+        on => {
+          if (read === reads) natural = on
+        },
+        () => {
+          if (read === reads) natural ??= true
+        }
+      )
+    }
     readNatural()
     window.addEventListener('focus', readNatural)
     window.addEventListener(
       'wheel',
       event => {
-        if (event.ctrlKey || event.shiftKey || event.deltaMode === WheelEvent.DOM_DELTA_PAGE) return
+        if (natural === null || event.ctrlKey || event.shiftKey || event.deltaMode === WheelEvent.DOM_DELTA_PAGE) return
         const scale = event.deltaMode === WheelEvent.DOM_DELTA_LINE ? LINE_PX : 1
-        const dx = event.deltaX * scale * (natural ? 1 : -1)
+        const { dx, toward } = swipeAxis(event.deltaX * scale, natural)
         const target = event.target instanceof Element ? event.target : null
         const step = swipeStep(swipe, {
           at: performance.now(),
           dx,
           dy: event.deltaY * scale,
-          // The content scrolls left when the fingers go right under Natural scrolling, right without it.
-          scrolls: dx < 0 && scrollsToward(target, natural ? 'left' : 'right', overflowX, document.scrollingElement)
+          scrolls: dx < 0 && scrollsToward(target, toward, overflowX, document.scrollingElement)
         })
         swipe = step.gesture
         if (step.back) press('swipe', event.target)

@@ -6,6 +6,7 @@ import {
   SAME_PRESS_MS,
   samePress,
   scrollsToward,
+  swipeAxis,
   SWIPE_BACK_PX,
   SWIPE_GAP_MS,
   swipeStep,
@@ -115,6 +116,16 @@ describe("a Mac trackpad's two-finger swipe", () => {
     expect(backs([...scrolling, ...swipeRight(20, -20, 48)])).toBe(0)
   })
 
+  it('goes back again when the fingers scroll up or down after a swipe and then swipe right, without lifting', () => {
+    const scroll = Array.from({ length: 20 }, (_, i) => ({ at: 160 + i * 16, dx: 0, dy: 30 }))
+    expect(backs([...swipeRight(10), ...scroll, ...swipeRight(10, -20, 160 + 20 * 16)])).toBe(2)
+  })
+
+  it("doesn't go back twice when one glide frame after a Back runs more up-down than sideways", () => {
+    const glide = [{ at: 160, dx: -1, dy: 3 }, ...Array.from({ length: 20 }, (_, i) => ({ at: 176 + i * 16, dx: -15 }))]
+    expect(backs([...swipeRight(10), ...glide])).toBe(1)
+  })
+
   it('still goes back when the swipe follows straight on from an up-down scroll', () => {
     const scroll = Array.from({ length: 20 }, (_, i) => ({ at: i * 16, dx: 0, dy: 30 }))
     expect(backs([...scroll, ...swipeRight(10, -20, 20 * 16)])).toBe(1)
@@ -158,6 +169,12 @@ describe('what a swipe would scroll', () => {
 })
 
 describe("a Mac's scroll direction", () => {
+  it('turns a swipe right into negative travel, and names the edge the content scrolls toward', () => {
+    expect(swipeAxis(-20, true)).toEqual({ dx: -20, toward: 'left' })
+    expect(swipeAxis(20, false)).toEqual({ dx: -20, toward: 'right' })
+    expect(swipeAxis(20, true).dx).toBeGreaterThan(0)
+  })
+
   it('is Natural unless the setting says 0', () => {
     expect(parseNaturalScroll('1\n')).toBe(true)
     expect(parseNaturalScroll('0\n')).toBe(false)
