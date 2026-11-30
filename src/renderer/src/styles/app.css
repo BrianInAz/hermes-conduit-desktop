@@ -6496,7 +6496,9 @@ code.file-link:hover {
 
 /* A call still running in another chat: where it is, and the way back to it. */
 .call-elsewhere {
-  margin: 0 24px 6px;
+  width: calc(100% - 2 * var(--composer-inline-padding));
+  max-width: var(--composer-max-width);
+  margin: 0 auto 6px;
   padding: 6px 12px;
   display: flex;
   align-items: center;
