@@ -17,7 +17,7 @@ import { forgetTranscripts, keepTranscript, keptOlderAt, keptTranscript, keyOf }
 import { addChatNote, chatNotes, rememberChatNotes, withChatNotes, withoutResetReceipts } from './chatNotes'
 import { TranscriptStore } from './transcriptStore'
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { contextFromUsage, parseBreakdown, type ContextWindow } from './context'
+import { contextBaselinePath, contextFromUsage, parseBreakdown, type ContextWindow } from './context'
 import { applyPromptCache, promptCacheReading } from './promptCache'
 import { parsePlan } from './plan'
 import {
@@ -400,7 +400,7 @@ export interface OpenChat {
   reasoning?: string
   speed?: 'normal' | 'fast' | 'ultrafast'
   yolo?: boolean
-  /** How full the context window is, once Hermes says. */
+  /** How full the context window is, once Hermes says; a new chat's baseline before its first message. */
   context?: ContextWindow
   /** Until when the prompt cache is warm (epoch seconds, 0 cold); unset while unknown (promptCache.ts). */
   cacheWarmUntil?: number
@@ -805,6 +805,24 @@ export function useChat(storedId: string | null, profile: string | undefined, se
       }),
     [dispatch, flushDeltas]
   )
+
+  // A new chat's context ring shows its baseline before the first message, read again when its model is
+  // picked: the plugin measures it, since Hermes counts nothing for a session it hasn't built (context.ts).
+  // Another New Chat (`draft`) or a draft's folder resets the chat, its reading too, so they read it again.
+  useEffect(() => {
+    if (!connected || storedId || liveId.current) return
+    let live = true
+    gateway
+      .http('GET', contextBaselinePath(profile, chat.model, chat.provider))
+      .then(raw => {
+        const context = parseBreakdown(raw).window
+        if (live && context && !liveId.current) setChat(c => ({ ...c, context }))
+      })
+      .catch(() => undefined)
+    return () => {
+      live = false
+    }
+  }, [connected, storedId, profile, draft, folder, chat.model, chat.provider, chat.liveId])
 
   /** A new chat's session, made on its first send or command. */
   const makeSession = useCallback(async (): Promise<{ sid: string; storedId: string | null }> => {
