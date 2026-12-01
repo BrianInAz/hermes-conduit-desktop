@@ -73,7 +73,9 @@ jobs:
           for u in $ours; do
             if echo "$stock" | grep -qx "$u"; then echo "launcher still has Electron's UUID $u"; exit 1; fi
           done
-          codesign --verify --verbose "$app/Contents/MacOS/Conduit"
+          # Verified as a copy: in place, codesign checks the whole unsigned app.
+          cp "$app/Contents/MacOS/Conduit" "$RUNNER_TEMP/Conduit"
+          codesign --verify --verbose "$RUNNER_TEMP/Conduit"
       - uses: actions/upload-artifact@v4
         with:
           name: conduit-${{ runner.os }}

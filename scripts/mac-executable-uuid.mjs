@@ -19,8 +19,9 @@
  */
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { readFileSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { copyFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { basename, join } from 'node:path'
 
 const MH_MAGIC_64 = 0xfeedfacf
 const FAT_MAGIC = 0xcafebabe
@@ -102,6 +103,20 @@ export default async function afterPack(context) {
   // The new UUID breaks the launcher's ad-hoc signature, and Apple silicon
   // won't start an executable with a broken one. Signing it ad hoc again keeps
   // a build that skips signing (CI's packages) launchable; electron-builder's
-  // own signing replaces this one.
-  if (process.platform === 'darwin') execFileSync('codesign', ['--force', '--sign', '-', executable], { stdio: 'inherit' })
+  // own signing replaces this one. It's signed as a copy outside the app:
+  // codesign treats the app's own executable as the whole bundle and refuses
+  // it while Electron Framework is still unsigned (the x64 pass).
+  if (process.platform === 'darwin') adHocSign(executable, id)
+}
+
+function adHocSign(executable, id) {
+  const dir = mkdtempSync(join(tmpdir(), 'conduit-launcher-'))
+  try {
+    const copy = join(dir, basename(executable))
+    copyFileSync(executable, copy)
+    execFileSync('codesign', ['--force', '--sign', '-', '--identifier', id, copy], { stdio: 'inherit' })
+    copyFileSync(copy, executable)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
 }
