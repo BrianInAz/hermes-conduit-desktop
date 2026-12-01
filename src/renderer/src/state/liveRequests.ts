@@ -124,15 +124,25 @@ function questionText(question: ClarifyQuestion): string {
   return `Hermes asks the user: ${clip(question.question)}${choices ? ` Choices: ${choices}.` : ''}${question.multiSelect ? ' They may pick several.' : ''} Ask them, then answer with what they say.`
 }
 
-/** What Conduit tells the model about a request Hermes now waits on; null when there's nothing to ask. */
-export function requestUpdate(request: PendingRequest): string | null {
+/**
+ * What Conduit tells the model about a request Hermes now waits on; null when there's nothing to ask. `waiting` is
+ * everything the chat waits on: beside another approval (or another open question), a spoken answer can't say which,
+ * so the model is told to send the user to the cards instead of asking (#957).
+ */
+export function requestUpdate(request: PendingRequest, waiting: PendingRequest[] = [request]): string | null {
   if (request.method === 'approval') {
     const view = approvalView(request.params)
     const command = view.command ? ` (${clip(view.command, 200)})` : ''
-    return `[Conduit] Hermes needs the user's OK to go on: ${clip(view.description)}${command}. Tell them what it asks to do and ask whether to allow it once.`
+    const asked = `[Conduit] Hermes needs the user's OK to go on: ${clip(view.description)}${command}.`
+    return severalWaiting(waiting, 'approval')
+      ? `${asked} More than one approval is waiting in this chat, so a yes or no can't say which. Tell them what it asks to do and that they answer each on its card in the chat.`
+      : `${asked} Tell them what it asks to do and ask whether to allow it once.`
   }
   const question = openQuestion(request)
-  return question ? `[Conduit] ${questionText(question)}` : null
+  if (!question) return null
+  return severalWaiting(waiting, 'clarify')
+    ? `[Conduit] Hermes asks the user: ${clip(question.question)} More than one question is waiting in this chat, so an answer can't say which. Tell them what it asks and that they answer each on its card in the chat.`
+    : `[Conduit] ${questionText(question)}`
 }
 
 type Answer = Record<string, string>

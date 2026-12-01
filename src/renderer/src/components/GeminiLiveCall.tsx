@@ -939,7 +939,7 @@ export function GeminiLiveCall({
     for (const request of requests) {
       if (told.current.has(request.id)) continue
       told.current.add(request.id)
-      const update = requestUpdate(request)
+      const update = requestUpdate(request, requests)
       if (!update) continue
       // The request Hermes stopped on answers its open call now (a call left open holds Qwen's replies);
       // Hermes' reply then comes as an update once the conversation is quiet.

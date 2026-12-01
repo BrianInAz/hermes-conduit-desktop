@@ -1057,16 +1057,18 @@ export function LocalLiveCall({
       told.current.add(request.id)
       const current = turn.current
       if (!current) {
-        const update = agent.current ? requestUpdate(request) : null
+        const update = agent.current ? requestUpdate(request, requests) : null
         if (update) updates.current.push(update)
         continue
       }
       if (request.method === 'approval') {
         const view = approvalView(request.params)
-        say(current.id, approvalLine(view.description || view.command || ''))
+        // Beside another approval a yes can't say which (runTurn answers neither), so the cards are named instead (#957).
+        say(current.id, severalWaiting(requests, 'approval') ? NEEDS_INPUT_LINE() : approvalLine(view.description || view.command || ''))
       } else {
         const question = openQuestion(request)
-        say(current.id, question ? spokenQuestion(question, clarifyQuestions(request.params).length > 1) : NEEDS_INPUT_LINE())
+        const ask = question && !severalWaiting(requests, 'clarify')
+        say(current.id, ask ? spokenQuestion(question, clarifyQuestions(request.params).length > 1) : NEEDS_INPUT_LINE())
       }
     }
   }, [requests])

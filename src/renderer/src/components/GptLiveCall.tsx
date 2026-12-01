@@ -704,7 +704,7 @@ export function GptLiveCall({
   useEffect(() => {
     for (const request of requests) {
       if (told.current.has(request.id)) continue
-      const update = requestUpdate(request)
+      const update = requestUpdate(request, requests)
       if (update && append(update, 'speakable', null)) told.current.add(request.id)
     }
   }, [requests])

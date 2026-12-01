@@ -65,7 +65,7 @@ beforeEach(() => {
 })
 
 /** One call: the user says `words` while `requests` wait. What was answered, sent to the chat and said. */
-async function turn(requests: PendingRequest[], words: string) {
+async function turn(requests: PendingRequest[], words: string, arriving?: PendingRequest[]) {
   let listener: ((event: { id: string; type: string; data?: string }) => void) | null = null
   let frames: string[] = []
   const answerRequest = vi.fn(async (_id: string, _result: unknown) => true)
@@ -94,6 +94,11 @@ async function turn(requests: PendingRequest[], words: string) {
   frames = []
   await act(async () => listener!({ id: 'live-1', type: 'message', data: JSON.stringify({ type: 'conduit.turn', turn_id: 't1', text: words }) }))
   for (let i = 0; i < 6; i++) await settle()
+  // What Hermes asks while the turn is still open, read out in it.
+  if (arriving) {
+    act(() => root.render(createElement(LocalLiveCall as never, { ...props, running: true, requests: arriving })))
+    for (let i = 0; i < 6; i++) await settle()
+  }
   const said = frames
     .map(frame => JSON.parse(frame) as { type: string; text?: string })
     .filter(frame => frame.type === 'conduit.turn.delta')
@@ -130,6 +135,22 @@ describe("Local Live's plain answer while several things wait (#957)", () => {
     expect(result.answered).toEqual([])
     expect(result.locked).toEqual([])
     expect(result.toChat).toEqual([])
+    expect(result.said).toBe(NEEDS_INPUT_LINE())
+  })
+
+  it('reads out a lone approval that arrives mid-turn, and asks for a yes', async () => {
+    const result = await turn([], 'clean up the build', [command])
+    expect(result.said).toContain('Approval authority-1')
+    expect(result.said).not.toContain(NEEDS_INPUT_LINE())
+  })
+
+  it('names the cards, not a yes, when two approvals arrive mid-turn', async () => {
+    const result = await turn([], 'clean up the build', [press, command])
+    expect(result.said).toBe(NEEDS_INPUT_LINE())
+  })
+
+  it('names the cards, not the question, when two questions arrive mid-turn', async () => {
+    const result = await turn([], 'clean up the build', [question('q7'), question('q8')])
     expect(result.said).toBe(NEEDS_INPUT_LINE())
   })
 

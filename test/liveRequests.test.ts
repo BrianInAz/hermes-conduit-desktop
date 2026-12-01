@@ -42,6 +42,18 @@ describe('answering the chat by voice', () => {
     expect(requestUpdate(clarify())).toBe('[Conduit] Hermes asks the user: Which city? Choices: 1. Paris; 2. Rome. Ask them, then answer with what they say.')
   })
 
+  it('sends the user to the cards when a second approval or question joins one already waiting (#957)', () => {
+    const [first, second] = [approval('a1'), approval('a2')]
+    expect(requestUpdate(second, [first, second])).toBe(
+      "[Conduit] Hermes needs the user's OK to go on: Delete the build folder (rm -rf build). More than one approval is waiting in this chat, so a yes or no can't say which. Tell them what it asks to do and that they answer each on its card in the chat."
+    )
+    expect(requestUpdate(clarify('q2'), [clarify('q1'), clarify('q2')])).toBe(
+      "[Conduit] Hermes asks the user: Which city? More than one question is waiting in this chat, so an answer can't say which. Tell them what it asks and that they answer each on its card in the chat."
+    )
+    // An approval beside one question is still asked as usual.
+    expect(requestUpdate(first, [clarify(), first])).toBe(requestUpdate(first))
+  })
+
   it('reads choice numbers, and words that are no number as the answer itself', () => {
     const [city, toppings] = [
       { qid: 'one', question: 'q', choices: ['Paris', 'Rome'], multiSelect: false },
