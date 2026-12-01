@@ -8679,6 +8679,23 @@ button.cap-row-text {
 .cron-report-head .spacer {
   flex: 1;
 }
+/* A report the bot acted on, folded: one line naming the turn's trigger, its reply below. */
+.cron-report.one-line {
+  padding: 8px 14px;
+}
+.cron-report.one-line .cron-report-head {
+  min-width: 0;
+}
+.cron-report.one-line .cron-report-head strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+.cron-report-head .meta {
+  font-size: 11px;
+  white-space: nowrap;
+}
 .brief-card {
   background: color-mix(in srgb, var(--accent) 7%, transparent);
   border-color: color-mix(in srgb, var(--accent) 18%, transparent);
@@ -10718,6 +10735,71 @@ button.secondary.danger {
   border: 0;
   background: var(--accent-fill);
   color: var(--accent-ink);
+}
+
+/* A composed card: sections of elements, and the open and copy buttons a card carries. */
+.shown-card-actions {
+  margin-top: 0;
+}
+.shown-composed,
+.shown-composed-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.shown-composed-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+.shown-composed-body {
+  white-space: pre-wrap;
+  user-select: text;
+}
+.shown-composed-heading {
+  font-size: 15px;
+  font-weight: 600;
+}
+.shown-composed-caption {
+  font-size: 12px;
+  color: var(--text-3);
+}
+.shown-composed-mono {
+  font-family: var(--mono);
+  font-size: 12px;
+  white-space: pre-wrap;
+}
+.shown-composed-badge {
+  align-self: flex-start;
+  padding: 1px 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: 10px;
+  font-size: 12px;
+}
+.shown-composed-image {
+  max-height: 256px;
+  max-width: 100%;
+  border-radius: 8px;
+  align-self: flex-start;
+}
+.shown-composed-divider {
+  width: 100%;
+  margin: 0;
+  border: 0;
+  border-top: 1px solid var(--line);
+}
+.shown-composed .good {
+  color: var(--success);
+}
+.shown-composed .bad {
+  color: var(--danger);
+}
+.shown-composed .warning {
+  color: var(--warning);
+}
+.shown-composed .accent {
+  color: var(--accent);
 }
 
 /* Pinned replies: the bar over the chat, and the list. */

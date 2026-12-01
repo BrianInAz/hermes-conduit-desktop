@@ -733,18 +733,22 @@ function FoldedMarkdown({ text, lines }: { text: string; lines: number }) {
 }
 
 /** A scheduled job's report the bot was only shown, after the phone's CronReportCard: folded to a preview, Show all opens it. */
-export function CronReportCard({ job, report, at }: { job: string; report: string; at?: number }) {
+export function CronReportCard({ job, report, acted, at }: { job: string; report: string; acted?: boolean; at?: number }) {
   // Settings > Chat > Open reports in full sets where it starts; Show all and Show less still fold one.
   const opensInFull = useCronReportsOpenInFull()
   const [tapped, setTapped] = useState<boolean | null>(null)
   const open = tapped ?? opensInFull
   const shown = useMemo(() => cronReportMediaTags(report), [report])
   const folded = useMemo(() => cronReportPreview(report), [report])
+  // A report the bot acts on has its reply right below: folded, it is one line naming the turn's trigger (notifier issue 1225).
+  const oneLine = acted && !open
+  const meta = `${t('Scheduled job report')}${at ? ` · ${clock(at)}` : ''}`
   return (
-    <div className="cron-report">
+    <div className={oneLine ? 'cron-report one-line' : 'cron-report'}>
       <div className="cron-report-head">
         <Icon name="clock" />
         <strong>{job}</strong>
+        {oneLine ? <span className="meta">{meta}</span> : null}
         <span className="spacer" />
         {report ? (
           <button className="link" aria-expanded={open} onClick={() => setTapped(!open)}>
@@ -752,11 +756,12 @@ export function CronReportCard({ job, report, at }: { job: string; report: strin
           </button>
         ) : null}
       </div>
-      {report ? <div className="cron-report-body">{open ? <Reply text={shown} /> : <FoldedMarkdown text={folded} lines={6} />}</div> : null}
-      <span className="meta">
-        {t('Scheduled job report')}
-        {at ? ` · ${clock(at)}` : ''}
-      </span>
+      {oneLine ? null : (
+        <>
+          {report ? <div className="cron-report-body">{open ? <Reply text={shown} /> : <FoldedMarkdown text={folded} lines={6} />}</div> : null}
+          <span className="meta">{meta}</span>
+        </>
+      )}
     </div>
   )
 }
@@ -1015,7 +1020,7 @@ const Item = memo(function Item({
     case 'call':
       return <CallCard startedAt={item.startedAt} endedAt={item.endedAt} onOpen={onOpenCall ? () => onOpenCall(item.callId) : undefined} />
     case 'cron':
-      return <CronReportCard job={item.job} report={item.report} at={item.at} />
+      return <CronReportCard job={item.job} report={item.report} acted={item.acted} at={item.at} />
     case 'brief':
       return <BriefCard bot={item.bot} task={item.task} words={item.words} at={item.at} />
     case 'review':
@@ -1181,6 +1186,7 @@ export function Transcript({
   teammates,
   onReact,
   onBranch,
+  onRemoveNote,
   onLoadOlder,
   loadingOlder = false,
   olderRows = false,
@@ -1224,6 +1230,8 @@ export function Transcript({
   onReact?: (key: string, emoji: string | null) => void
   /** ⋯'s Branch on a reply; left out while a turn runs or the chat isn't open. */
   onBranch?: (key: string) => void
+  /** Right-click's Remove on one of the chat's own notes (a command's output), which this computer keeps (issue 3696). */
+  onRemoveNote?: (key: string) => void
   /** Reads the stored page before the rows the chat holds; a chat opened on its newest page has more behind it (desktop#291). */
   onLoadOlder?: () => void
   /** Whether that page is on its way, drawn as a line above the rows. */
@@ -1687,16 +1695,30 @@ export function Transcript({
   latest.current.togglePin = togglePin
 
   // Right-click on text selected in a finished reply: Copy, Quote, and Pin or Unpin for the passage.
-  const [selectionMenu, setSelectionMenu] = useState<{ x: number; y: number; key: string; text: string } | null>(null)
+  // Right-click on one of the chat's own notes: Copy and Remove (issue 3696).
+  const [selectionMenu, setSelectionMenu] = useState<{ x: number; y: number; key: string; text: string; note?: true } | null>(null)
   const closeSelectionMenu = useCallback(() => setSelectionMenu(null), [])
   const onContextMenu = (e: React.MouseEvent) => {
     const selected = replySelection()
     const item = selected && state.items.find(i => i.key === selected.key && i.kind === 'assistant')
-    if (!selected || !item || item.kind !== 'assistant' || item.streaming) return
+    if (selected && item && item.kind === 'assistant' && !item.streaming) {
+      e.preventDefault()
+      setSelectionMenu({ x: e.clientX, y: e.clientY, key: selected.key, text: selected.text })
+      return
+    }
+    const noteKey = onRemoveNote && e.target instanceof Element ? e.target.closest<HTMLElement>('.command-output[data-key]')?.dataset.key : undefined
+    const note = noteKey ? state.items.find(i => i.key === noteKey && i.kind === 'output') : undefined
+    if (!note || note.kind !== 'output') return
     e.preventDefault()
-    setSelectionMenu({ x: e.clientX, y: e.clientY, key: selected.key, text: selected.text })
+    setSelectionMenu({ x: e.clientX, y: e.clientY, key: note.key, text: note.text, note: true })
   }
-  const selectionItems = (menu: { key: string; text: string }): MessageMenuItem[] => {
+  const selectionItems = (menu: { key: string; text: string; note?: true }): MessageMenuItem[] => {
+    if (menu.note) {
+      return [
+        { label: t('Copy'), onSelect: () => void navigator.clipboard.writeText(menu.text) },
+        ...(onRemoveNote ? [{ label: t('Remove'), onSelect: () => onRemoveNote(menu.key) }] : [])
+      ]
+    }
     const item = state.items.find(i => i.key === menu.key)
     const reply = item && item.kind === 'assistant' ? { kind: 'assistant', key: item.key, text: item.text } : null
     const pinnedPassage = pins && reply ? pinForPassage(menu.text, reply, pins.list, state.items) : undefined
