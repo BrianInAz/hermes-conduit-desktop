@@ -190,18 +190,20 @@ export function marksReported(key: string, viewing: BrowserViewing | null, capab
  * try. The report and the send end in either order (a send waits for its report 600 ms at most), so a
  * send's marks are held here until both have: `start` as the report is made, `reported` with the marks it
  * took, `gone` once Hermes has the message, `dropped` when it didn't go. A send is known by its chat and
- * its words, so two of a chat's in flight at once each settle their own, and by the `Send` its start gave
- * when the caller has it: the same words sent twice settle each its own, the second refused while the
- * first goes (#899); without it, in the order they were sent. Only a send whose chat has a browser is
- * held: a call's job has none, and nothing to take down.
+ * its words, so two of a chat's in flight at once each settle their own, and by the `Send` its start gave:
+ * the same words sent twice settle each its own, the second refused while the first goes (#899). A settle
+ * that names no `Send` settles nothing: its send started nothing (its chat had no browser), and it never
+ * takes another send's marks (#899). Only a send whose chat has a browser is held: a call's job has none,
+ * and nothing to take down.
  */
 export function sendsWithMarks(takeDown: (marks: SentMarks) => void) {
   const sends = new Map<string, TurnSend[]>()
-  /** `send`, or else the oldest send of these words still on its way, no longer held. */
+  /** `send`, if it's still on its way, no longer held. */
   const next = (sessionId: string, text: string, send?: TurnSend | null): TurnSend | undefined => {
+    if (!send) return undefined
     const key = sendKey(sessionId, text)
     const waiting = sends.get(key)
-    const at = send ? (waiting?.indexOf(send) ?? -1) : 0
+    const at = waiting?.indexOf(send) ?? -1
     const found = waiting && at >= 0 ? waiting.splice(at, 1)[0] : undefined
     if (waiting && !waiting.length) sends.delete(key)
     return found

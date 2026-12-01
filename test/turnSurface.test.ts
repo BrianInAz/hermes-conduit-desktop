@@ -63,20 +63,22 @@ describe('where a message was sent from', () => {
     const sends = sendsWithMarks(marks => down.push(marks))
     const marks = { key: 'furina', tabId: 't2', marks: '1 #dates' }
     // The report ends, then Hermes takes the send.
-    sends.reported(sends.start('s1', 'is 1 on the water?'), marks)
+    const asked = sends.start('s1', 'is 1 on the water?')
+    sends.reported(asked, marks)
     expect(down).toEqual([])
-    sends.gone('s1', 'is 1 on the water?')
+    sends.gone('s1', 'is 1 on the water?', asked)
     expect(down).toEqual([marks])
     // A slow report: the send was let go after 600 ms and Hermes has it before the plugin answers.
     const slow = sends.start('s1', 'and 2?')
-    sends.gone('s1', 'and 2?')
+    sends.gone('s1', 'and 2?', slow)
     expect(down).toHaveLength(1)
     sends.reported(slow, { key: 'furina', tabId: 't3', marks: '2 #pine' })
     expect(down).toEqual([marks, { key: 'furina', tabId: 't3', marks: '2 #pine' }])
     // A send with no page takes nothing down, and one that's gone is gone once.
-    sends.reported(sends.start('s2', 'hello'), null)
-    sends.gone('s2', 'hello')
-    sends.gone('s1', 'and 2?')
+    const hello = sends.start('s2', 'hello')
+    sends.reported(hello, null)
+    sends.gone('s2', 'hello', hello)
+    sends.gone('s1', 'and 2?', slow)
     expect(down).toHaveLength(2)
     expect(sends.held()).toBe(0)
   })
@@ -86,22 +88,25 @@ describe('where a message was sent from', () => {
     const sends = sendsWithMarks(marks => down.push(marks))
     const marks = { key: 'furina', tabId: 't2', marks: '1 #dates' }
     // Refused after its report: the words are back in the composer with the marks still up.
-    sends.reported(sends.start('s1', 'book 1'), marks)
-    sends.dropped('s1', 'book 1')
-    sends.gone('s1', 'book 1')
+    const refused = sends.start('s1', 'book 1')
+    sends.reported(refused, marks)
+    sends.dropped('s1', 'book 1', refused)
+    sends.gone('s1', 'book 1', refused)
     expect(down).toEqual([])
     // Refused before a slow report ends: what the report took stays up too.
     const slow = sends.start('s1', 'book 1')
-    sends.dropped('s1', 'book 1')
+    sends.dropped('s1', 'book 1', slow)
     sends.reported(slow, marks)
     expect(down).toEqual([])
     // The next try takes them down, and the earlier send's late report takes nothing more.
-    sends.reported(sends.start('s1', 'book 1'), marks)
-    sends.gone('s1', 'book 1')
+    const again = sends.start('s1', 'book 1')
+    sends.reported(again, marks)
+    sends.gone('s1', 'book 1', again)
     expect(down).toEqual([marks])
     // Another chat's send doesn't take this chat's.
-    sends.reported(sends.start('s1', 'book 1'), marks)
-    sends.gone('s9', 'book 1')
+    const other = sends.start('s1', 'book 1')
+    sends.reported(other, marks)
+    sends.gone('s9', 'book 1', other)
     expect(down).toHaveLength(1)
   })
 
@@ -111,24 +116,28 @@ describe('where a message was sent from', () => {
     const first = { key: 'furina', tabId: 't2', marks: '1 #dates' }
     const second = { key: 'furina', tabId: 't2', marks: '1 #dates\n2 #pine' }
     // A second message starts while the first is still on its way.
-    sends.reported(sends.start('s1', 'book 1'), first)
-    sends.reported(sends.start('s1', 'and hold 2'), second)
+    let one = sends.start('s1', 'book 1')
+    let two = sends.start('s1', 'and hold 2')
+    sends.reported(one, first)
+    sends.reported(two, second)
     // The first is refused: the second's marks are still held, and come down when it goes.
-    sends.dropped('s1', 'book 1')
+    sends.dropped('s1', 'book 1', one)
     expect(sends.held()).toBe(1)
-    sends.gone('s1', 'and hold 2')
+    sends.gone('s1', 'and hold 2', two)
     expect(down).toEqual([second])
     // The other way round: the first going takes only its own.
-    sends.reported(sends.start('s1', 'book 1'), first)
-    sends.reported(sends.start('s1', 'and hold 2'), second)
-    sends.gone('s1', 'book 1')
+    one = sends.start('s1', 'book 1')
+    two = sends.start('s1', 'and hold 2')
+    sends.reported(one, first)
+    sends.reported(two, second)
+    sends.gone('s1', 'book 1', one)
     expect(down).toEqual([second, first])
-    sends.dropped('s1', 'and hold 2')
+    sends.dropped('s1', 'and hold 2', two)
     expect(down).toHaveLength(2)
     expect(sends.held()).toBe(0)
   })
 
-  it('settles the same words sent twice each by its own send, when the caller has it (#899)', () => {
+  it('settles the same words sent twice each by its own send (#899)', () => {
     const down: SentMarks[] = []
     const sends = sendsWithMarks(marks => down.push(marks))
     const first = { key: 'furina', tabId: 't2', marks: '1 #dates' }
@@ -148,7 +157,7 @@ describe('where a message was sent from', () => {
     expect(sends.held()).toBe(0)
   })
 
-  it('settles the same words sent twice in the order they were sent', () => {
+  it('settles the same words sent twice as each goes, an impatient second send included', () => {
     const down: SentMarks[] = []
     const sends = sendsWithMarks(marks => down.push(marks))
     const first = { key: 'furina', tabId: 't2', marks: '1 #dates' }
@@ -159,12 +168,31 @@ describe('where a message was sent from', () => {
     expect(sends.held()).toBe(2)
     sends.reported(one, first)
     // The first goes: its marks come down, and the second's report, still to come, takes nothing down early.
-    sends.gone('s1', 'book 1')
+    sends.gone('s1', 'book 1', one)
     expect(down).toEqual([first])
     sends.reported(two, again)
     expect(down).toEqual([first])
-    sends.gone('s1', 'book 1')
+    sends.gone('s1', 'book 1', two)
     expect(down).toEqual([first, again])
+    expect(sends.held()).toBe(0)
+  })
+
+  it('never settles a held send for a settle that names no send, such as one whose chat had no browser (#899)', () => {
+    const down: SentMarks[] = []
+    const sends = sendsWithMarks(marks => down.push(marks))
+    const marks = { key: 'furina', tabId: 't2', marks: '1 #dates' }
+    const held = sends.start('s1', 'book it')
+    sends.reported(held, marks)
+    // The same words again from a pane without the page: no send was started, and it's refused, or it goes.
+    sends.dropped('s1', 'book it', null)
+    sends.gone('s1', 'book it', null)
+    sends.dropped('s1', 'book it')
+    sends.gone('s1', 'book it')
+    expect(sends.held()).toBe(1)
+    expect(down).toEqual([])
+    // The held send's own settle still finds it, and takes its marks down.
+    sends.gone('s1', 'book it', held)
+    expect(down).toEqual([marks])
     expect(sends.held()).toBe(0)
   })
 
