@@ -1,7 +1,8 @@
 /**
  * The shared browser's pages (shared/sharedBrowser.ts has what it is). Each
  * tab is a WebContentsView owned here, in a session of its bot's own, with no
- * preload and no way into the app. A tab isn't part of any window's page: a
+ * way into the app (its only preload, src/preload/googleSignIn.ts, gives the page
+ * nothing and acts only on Google's sign-in). A tab isn't part of any window's page: a
  * window that shows a bot's browser says where its page area is, and the tab
  * on screen is laid over it. So a page stays as it is when the chat changes,
  * when the panel closes, and when the browser moves to a window of its own.
@@ -37,7 +38,7 @@ import {
 import { writeFileAtomic } from './atomicWrite'
 import { botCloses, closedAddresses, openTabs, sameAddress } from './sharedBrowserBot'
 import { hasOwnMenu, pageMenuTemplate } from './editMenu'
-import { plainUserAgent } from './browserSignInRules'
+import { firefoxHeaders, GoogleSignInPages, googleSignInUserAgent, plainUserAgent } from './browserSignInRules'
 import { browserGoes, errorPage, namesThisComputer } from './hostPageRules'
 import { openedPageServed, serveOpenedPages } from './pages'
 import { realInput, type HandsPage } from './sharedBrowserHands'
@@ -154,6 +155,48 @@ export class SharedBrowser {
   private readonly sessions = new Set<string>()
   /** What each tab's page is fetching, for the bot's look at a page that has just loaded. */
   private readonly traffic = new Traffic()
+  /** Tabs on Google's sign-in, whose every request goes as Firefox's (browserSignInRules.ts). */
+  private readonly googlePages = new GoogleSignInPages()
+
+  /** Firefox's name for each session's browser, made once (session()). */
+  private readonly firefoxNames = new Map<Session, string>()
+
+  /** Firefox's name, from the session's own browser name. */
+  private firefoxName(pages: Session): string {
+    let name = this.firefoxNames.get(pages)
+    if (!name) {
+      name = googleSignInUserAgent(pages.getUserAgent(), process.platform)
+      this.firefoxNames.set(pages, name)
+    }
+    return name
+  }
+
+  /**
+   * The name a tab's page reads, as its requests send it: Firefox's while it is on Google's sign-in.
+   * A new name reaches only the next load, so a page that just arrived at the sign-in under the
+   * old one is loaded again: Google turns away a page whose own script reads Chromium's name.
+   */
+  private nameFor(contents: WebContents, url: string): void {
+    const firefox = this.googlePages.went(contents.id, url)
+    const named = firefox ? this.firefoxName(contents.session) : contents.session.getUserAgent()
+    if (contents.getUserAgent() === named) return
+    contents.setUserAgent(named)
+    if (firefox) setImmediate(() => !contents.isDestroyed() && void contents.loadURL(url, { userAgent: named }).catch(() => undefined))
+  }
+
+  /**
+   * A redirect left the name alone (see did-redirect-navigation): it changes once the page has loaded.
+   * One that arrived at the sign-in loads again under Firefox's; one that left it (where a sign-in
+   * lands) gets its own name back for what it loads next, without a reload that would disturb it.
+   */
+  private nameAfterRedirect(contents: WebContents): void {
+    if (contents.isDestroyed()) return
+    const onSignIn = this.googlePages.onSignIn(contents.id)
+    const named = onSignIn ? this.firefoxName(contents.session) : contents.session.getUserAgent()
+    if (contents.getUserAgent() === named) return
+    contents.setUserAgent(named)
+    if (onSignIn) contents.reload()
+  }
   private kept: Record<string, KeptBrowser> | null = null
   private saveTimer: ReturnType<typeof setTimeout> | null = null
 
@@ -356,6 +399,11 @@ export class SharedBrowser {
     serveOpenedPages(pages, key, () => errorPage(t('This page is no longer open here. Open it again from Conduit.')))
     // Sites that turn away browsers inside apps read this (Google's sign-in does).
     pages.setUserAgent(plainUserAgent(pages.getUserAgent(), app.getName()))
+    // Google's sign-in page turns that away too: it is sent Firefox's name instead (browserSignInRules.ts).
+    const firefox = this.firefoxName(pages)
+    pages.webRequest.onBeforeSendHeaders((details, callback) =>
+      callback({ requestHeaders: this.googlePages.sendsAsFirefox(details.webContentsId, details.url) ? firefoxHeaders(details.requestHeaders, firefox) : details.requestHeaders })
+    )
     return pages
   }
 
@@ -669,7 +717,15 @@ export class SharedBrowser {
   private ensureView(space: Workspace, tab: Tab): WebContentsView {
     if (tab.view && !tab.view.webContents.isDestroyed()) return tab.view
     const view = new WebContentsView({
-      webPreferences: { session: this.session(space.key), sandbox: true, contextIsolation: true, nodeIntegration: false, spellcheck: true }
+      webPreferences: {
+        session: this.session(space.key),
+        sandbox: true,
+        contextIsolation: true,
+        nodeIntegration: false,
+        spellcheck: true,
+        // Gives the page nothing: on Google's sign-in alone it hides what says Chromium (src/preload/googleSignIn.ts).
+        preload: join(__dirname, '../preload/googleSignIn.js')
+      }
     })
     view.setBackgroundColor('#ffffff')
     tab.view = view
@@ -732,8 +788,16 @@ export class SharedBrowser {
       if (blank !== !tab.url) this.place(space)
       this.deps.onPageChanged?.(space.key)
     }
+    // A sign-in button that redirects to Google gets there by a redirect, not a navigation of its own:
+    // its requests go as Firefox's from there. The page's name isn't changed here: setUserAgent during
+    // a redirect takes Electron's main process down (seen on Windows after a passkey sign-in, 2026-12-01).
+    contents.on('did-redirect-navigation', details => {
+      if (details.isMainFrame) this.googlePages.went(contents.id, details.url)
+    })
+    contents.on('did-stop-loading', () => this.nameAfterRedirect(contents))
     contents.on('did-start-navigation', details => {
       if (!details.isMainFrame || details.isSameDocument) return
+      this.nameFor(contents, details.url)
       tab.loads = (tab.loads ?? 0) + 1
       // What was pinned to the page before stops here, before the next page is in.
       tab.ready = false
@@ -803,6 +867,7 @@ export class SharedBrowser {
     const contentsId = contents.id
     contents.on('destroyed', () => {
       this.traffic.forget(contentsId)
+      this.googlePages.gone(contentsId)
       // A page that closed itself (window.close) takes its tab with it.
       if (alive()) this.close(space.key, tab.id)
     })

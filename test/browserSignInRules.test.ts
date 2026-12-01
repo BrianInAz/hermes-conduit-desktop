@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { CHECK_WAIT_MAX_MS, checkWait, cookieJarOf, isWebPage, lookRequest, pastSignIn, plainUserAgent, signInPartition } from '../src/main/browserSignInRules'
+import { CHECK_WAIT_MAX_MS, checkWait, cookieJarOf, firefoxHeaders, GoogleSignInPages, googleSignInUserAgent, isGoogleSignIn, isWebPage, lookRequest, pastSignIn, plainUserAgent, signInPartition } from '../src/main/browserSignInRules'
 
 describe('a page load during an in-flight sign-in check (issue 520)', () => {
   it('remembers the load and runs it once the check ends', () => {
@@ -69,5 +69,108 @@ describe('a dashboard that keeps failing the sign-in window’s check (desktop#5
     expect([1, 2].map(failures => checkWait(failures, 1_500))).toEqual([0, 0])
     expect([3, 4, 5].map(failures => checkWait(failures, 1_500))).toEqual([3_000, 6_000, 12_000])
     expect(checkWait(40, 1_500)).toBe(CHECK_WAIT_MAX_MS)
+  })
+})
+
+describe('Google’s sign-in page', () => {
+  const chrome = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/152.0.7977.169 Safari/537.36'
+
+  it('is Google’s own accounts page over HTTPS, nothing else', () => {
+    expect(isGoogleSignIn('https://accounts.google.com/v3/signin/identifier?flowName=GlifWebSignIn')).toBe(true)
+    expect(isGoogleSignIn('http://accounts.google.com/')).toBe(false)
+    expect(isGoogleSignIn('https://accounts.google.com.evil.example/')).toBe(false)
+    expect(isGoogleSignIn('https://mail.google.com/')).toBe(false)
+    expect(isGoogleSignIn('not an address')).toBe(false)
+  })
+
+  it('is sent desktop Firefox’s name on this computer’s system, as new as this Chromium', () => {
+    expect(googleSignInUserAgent(chrome, 'win32')).toBe('Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:154.0) Gecko/20100101 Firefox/154.0')
+    expect(googleSignInUserAgent(chrome, 'darwin')).toBe('Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:154.0) Gecko/20100101 Firefox/154.0')
+    expect(googleSignInUserAgent(chrome, 'linux')).toBe('Mozilla/5.0 (X11; Linux x86_64; rv:154.0) Gecko/20100101 Firefox/154.0')
+    expect(googleSignInUserAgent('Mozilla/5.0', 'linux')).toMatch(/Firefox\/150\.0$/)
+  })
+
+  it('goes as Firefox for every request a page on Google’s sign-in makes, its scripts on other hosts too', () => {
+    const headers = { 'User-Agent': chrome, 'sec-ch-ua': '"Chromium";v="152"', 'Sec-CH-UA-Platform': '"Windows"', 'sec-ch-ua-mobile': '?0', Accept: 'text/html' }
+    const firefox = googleSignInUserAgent(chrome, 'win32')
+    expect(firefoxHeaders(headers, firefox)).toEqual({ Accept: 'text/html', 'User-Agent': firefox })
+    const pages = new GoogleSignInPages()
+    const script = 'https://www.gstatic.com/_/mss/boq-identity/_/js/k=boq-identity.AccountsSignInUi.en_US'
+    // A request to the sign-in itself, from any page; another host only from a page on the sign-in.
+    expect(pages.sendsAsFirefox(7, 'https://accounts.google.com/v3/signin/identifier')).toBe(true)
+    expect(pages.sendsAsFirefox(7, script)).toBe(false)
+    // A redirect from a site's Sign in button lands on Google's sign-in: the page goes as Firefox.
+    expect(pages.went(7, 'https://accounts.google.com/o/oauth2/v2/auth?client_id=x')).toBe(true)
+    expect(pages.sendsAsFirefox(7, script)).toBe(true)
+    expect(pages.sendsAsFirefox(8, script)).toBe(false)
+    expect(pages.sendsAsFirefox(undefined, script)).toBe(false)
+    // Back to the site, or the tab gone: its name again.
+    expect(pages.went(7, 'https://example.com/signed-in')).toBe(false)
+    expect(pages.sendsAsFirefox(7, script)).toBe(false)
+    pages.went(9, 'https://accounts.google.com/')
+    pages.gone(9)
+    expect(pages.sendsAsFirefox(9, script)).toBe(false)
+  })
+
+})
+
+
+describe("a redirect never renames the page (Electron's main process died after a passkey sign-in, 2026-12-01)", () => {
+  it('keeps setUserAgent out of every did-redirect-navigation handler', async () => {
+    const { readFileSync } = await import('node:fs')
+    for (const file of ['src/main/sharedBrowser.ts', 'src/main/browserSignIn.ts']) {
+      const source = readFileSync(file, 'utf8')
+      const handlers = source.split("on('did-redirect-navigation'").slice(1)
+      expect(handlers.length, file).toBeGreaterThan(0)
+      for (const handler of handlers) {
+        const body = handler.slice(0, handler.indexOf('})'))
+        expect(body, file).not.toMatch(/setUserAgent|nameFor/)
+        expect(body, file).toMatch(/\.went\(/)
+      }
+    }
+  })
+})
+
+describe("Google's sign-in page reads Firefox's browser, not Chromium's", () => {
+  it('acts on accounts.google.com over https only', async () => {
+    const { isGoogleSignInPage } = await import('../src/preload/googleSignInPage')
+    expect(isGoogleSignInPage({ protocol: 'https:', hostname: 'accounts.google.com' })).toBe(true)
+    expect(isGoogleSignInPage({ protocol: 'http:', hostname: 'accounts.google.com' })).toBe(false)
+    expect(isGoogleSignInPage({ protocol: 'https:', hostname: 'mail.google.com' })).toBe(false)
+  })
+
+  it('hides userAgentData and the passkey autofill offer', async () => {
+    const { asFirefox } = await import('../src/preload/googleSignInPage')
+    class FakeNavigator {}
+    Object.defineProperty(FakeNavigator.prototype, 'userAgentData', { get: () => ({ brands: [{ brand: 'Chromium', version: '152' }] }), configurable: true })
+    const fake = new FakeNavigator()
+    const credential = { isConditionalMediationAvailable: () => Promise.resolve(true) }
+    const g = globalThis as Record<string, unknown>
+    const before = { navigator: Object.getOwnPropertyDescriptor(g, 'navigator'), credential: g.PublicKeyCredential }
+    Object.defineProperty(g, 'navigator', { value: fake, configurable: true })
+    g.PublicKeyCredential = credential
+    try {
+      asFirefox()
+      expect('userAgentData' in fake).toBe(false)
+      await expect(credential.isConditionalMediationAvailable()).resolves.toBe(false)
+    } finally {
+      if (before.navigator) Object.defineProperty(g, 'navigator', before.navigator)
+      else delete g.navigator
+      g.PublicKeyCredential = before.credential
+    }
+  })
+})
+
+describe('a page on the sign-in, by its last navigation or redirect', () => {
+  it('is on it until it goes elsewhere or is gone', () => {
+    const pages = new GoogleSignInPages()
+    expect(pages.onSignIn(4)).toBe(false)
+    pages.went(4, 'https://accounts.google.com/v3/signin/identifier')
+    expect(pages.onSignIn(4)).toBe(true)
+    pages.went(4, 'https://myaccount.google.com/')
+    expect(pages.onSignIn(4)).toBe(false)
+    pages.went(4, 'https://accounts.google.com/')
+    pages.gone(4)
+    expect(pages.onSignIn(4)).toBe(false)
   })
 })

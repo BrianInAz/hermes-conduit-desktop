@@ -12,9 +12,10 @@
  * the dashboard are tried against it (the caller's `signedIn`). Once they
  * pass, the window closes and they are the sign-in.
  */
+import { join } from 'node:path'
 import { app, BrowserWindow, nativeTheme, session } from 'electron'
 import { AuthError, cookieHeader, type CookieJar } from './auth'
-import { checkWait, cookieJarOf, isWebPage, lookRequest, pastSignIn, plainUserAgent, signInPartition } from './browserSignInRules'
+import { checkWait, cookieJarOf, firefoxHeaders, GoogleSignInPages, googleSignInUserAgent, isWebPage, lookRequest, pastSignIn, plainUserAgent, signInPartition } from './browserSignInRules'
 import { carriesHeaders, type ProxyHeaders } from './proxyHeaders'
 import { t } from '../shared/i18n'
 
@@ -45,14 +46,17 @@ export function openSignInWindow(options: SignInWindowOptions): Promise<CookieJa
   // A sign-in page gets no camera, microphone, location or notifications.
   store.setPermissionRequestHandler((_contents, _permission, callback) => callback(false))
   // The proxy's headers, when it checks some before its page, go to the dashboard's own address only, over HTTPS.
-  store.webRequest.onBeforeSendHeaders(headers ? (details, callback) => {
-    const requestHeaders = { ...details.requestHeaders }
-    if (carriesHeaders(details.url, url)) {
+  // Google's sign-in page, when the proxy signs in with Google, is sent Firefox's name (browserSignInRules.ts).
+  const firefox = googleSignInUserAgent(store.getUserAgent(), process.platform)
+  const google = new GoogleSignInPages()
+  store.webRequest.onBeforeSendHeaders((details, callback) => {
+    const requestHeaders = google.sendsAsFirefox(details.webContentsId, details.url) ? firefoxHeaders(details.requestHeaders, firefox) : { ...details.requestHeaders }
+    if (headers && carriesHeaders(details.url, url)) {
       const taken = new Set(Object.keys(requestHeaders).map(name => name.toLowerCase()))
       for (const [name, value] of Object.entries(headers)) if (!taken.has(name.toLowerCase())) requestHeaders[name] = value
     }
     callback({ requestHeaders })
-  } : null)
+  })
 
   const window = new BrowserWindow({
     width: 560,
@@ -64,7 +68,7 @@ export function openSignInWindow(options: SignInWindowOptions): Promise<CookieJa
     backgroundColor: nativeTheme.shouldUseDarkColors ? '#0b0d12' : '#ffffff',
     autoHideMenuBar: true,
     ...(options.parent && !options.parent.isDestroyed() ? { parent: options.parent } : {}),
-    webPreferences: { session: store, contextIsolation: true, sandbox: true, nodeIntegration: false }
+    webPreferences: { session: store, contextIsolation: true, sandbox: true, nodeIntegration: false, preload: join(__dirname, '../preload/googleSignIn.js') }
   })
   const contents = window.webContents
   let finished = false
@@ -150,6 +154,33 @@ export function openSignInWindow(options: SignInWindowOptions): Promise<CookieJa
   })
   contents.on('will-navigate', (event, target) => {
     if (!isWebPage(target)) event.preventDefault()
+  })
+  // The page's own script reads the same name its requests send: Firefox's on Google's sign-in page.
+  // A proxy that signs in with Google redirects there: its requests go as Firefox's from the redirect on,
+  // though the name isn't changed there, as setUserAgent during a redirect takes Electron's main process down.
+  // A new name reaches only the next load: a page that just arrived at Google's sign-in loads again under it.
+  const nameFor = (url: string) => {
+    const onGoogle = google.went(contents.id, url)
+    const named = onGoogle ? firefox : store.getUserAgent()
+    if (contents.getUserAgent() === named) return
+    contents.setUserAgent(named)
+    if (onGoogle) setImmediate(() => !contents.isDestroyed() && void contents.loadURL(url, { userAgent: named }).catch(() => {}))
+  }
+  // A redirect left the name alone: it changes once the page has loaded. Arriving at the sign-in
+  // loads it again under Firefox's; leaving it gets the plain name back without a reload.
+  contents.on('did-stop-loading', () => {
+    if (contents.isDestroyed()) return
+    const onSignIn = google.onSignIn(contents.id)
+    const named = onSignIn ? firefox : store.getUserAgent()
+    if (contents.getUserAgent() === named) return
+    contents.setUserAgent(named)
+    if (onSignIn) contents.reload()
+  })
+  contents.on('did-start-navigation', details => {
+    if (details.isMainFrame && !details.isSameDocument) nameFor(details.url)
+  })
+  contents.on('did-redirect-navigation', details => {
+    if (details.isMainFrame) google.went(contents.id, details.url)
   })
   contents.on('did-navigate', () => {
     loads++
