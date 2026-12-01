@@ -12,9 +12,15 @@ import {
   movingChatCategory,
   NO_CHAT_CATEGORIES,
   refilingChats,
+  useChatCategories,
   withCategoryHeadings,
   type ChatCategories
 } from '../src/renderer/src/state/chatCategories'
+
+vi.mock('../src/renderer/src/state/dialogs', () => ({
+  ask: async () => true,
+  askText: async () => 'Job'
+}))
 
 vi.mock('../src/renderer/src/gateway', () => ({
   gateway: { http: async () => ({ ok: true }) },
@@ -51,6 +57,45 @@ describe('chat categories (issue 3658)', () => {
     // A chat in no category changes nothing.
     forgetChatCategory('h', { id: 'none' }, http)
     expect(http).toHaveBeenCalledTimes(1)
+  })
+
+  it('reads the synced copy on each connection, unless a change made away from the host is still unsent', async () => {
+    const synced = { order: ['Home'], chats: { default: { a: 'Home' } } }
+    let fail = true
+    const http = vi.fn(async (method: string) => {
+      if (method === 'GET') return { values: { 'chats.categories': { value: synced } } }
+      if (fail) throw new Error('offline')
+      return {}
+    })
+    let control: ReturnType<typeof useChatCategories> | undefined
+    const Probe = ({ connected }: { connected: boolean }) => {
+      control = useChatCategories('h', connected, http)
+      return null
+    }
+    const root = createRoot(document.createElement('div'))
+    const flush = () => act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) })
+    await act(async () => root.render(createElement(Probe, { connected: true })))
+    await flush()
+    expect(control!.categories.chats).toEqual(synced.chats)
+    // Filed while the connection is down: the PUT fails.
+    await act(async () => root.render(createElement(Probe, { connected: false })))
+    await act(async () => control!.file({ id: 'b' }, 'Work'))
+    await flush()
+    fail = false
+    http.mockClear()
+    await act(async () => root.render(createElement(Probe, { connected: true })))
+    await flush()
+    // Back: the change goes out, and the synced copy doesn't replace it.
+    expect(http).toHaveBeenCalledWith('PUT', expect.any(String), expect.objectContaining({ changes: { 'chats.categories': expect.objectContaining({ chats: { default: { a: 'Home', b: 'Work' } } }) } }))
+    expect(http).not.toHaveBeenCalledWith('GET', expect.any(String))
+    expect(control!.categories.chats).toEqual({ default: { a: 'Home', b: 'Work' } })
+    // Sent: the next connection reads the synced copy again.
+    await act(async () => root.render(createElement(Probe, { connected: false })))
+    await act(async () => root.render(createElement(Probe, { connected: true })))
+    await flush()
+    expect(http).toHaveBeenCalledWith('GET', expect.any(String))
+    expect(control!.categories.chats).toEqual(synced.chats)
+    root.unmount()
   })
 
   it('draws no headings while nothing is filed', () => {
@@ -139,6 +184,36 @@ describe('chat categories (issue 3658)', () => {
     expect(file).toHaveBeenCalledWith(expect.objectContaining({ id: 'a' }), 'Work')
     act(() => root.render(createElement(ChatList as never, props() as never)))
     expect([...host.querySelectorAll('button.sect')].map(b => b.textContent)).toEqual(['Work'])
+    act(() => root.unmount())
+  })
+  it('keeps a heading showing all its chats when it is renamed', async () => {
+    const path = '../src/renderer/src/components/ChatList.tsx'
+    const { ChatList } = (await import(/* @vite-ignore */ path)) as { ChatList: unknown }
+    const now = Date.now()
+    const rows = Array.from({ length: 7 }, (_, i) => ({ id: `c${i}`, title: `Chat ${i}`, activeAt: now - i * 1000, pinned: false }))
+    let categories: ChatCategories = { order: ['Work'], chats: { default: Object.fromEntries(rows.map(r => [r.id, 'Work'])) } }
+    const rename = vi.fn((old: string, to: string) => {
+      categories = refilingChats(categories, old, to)
+    })
+    const control = () => ({ categories, set: vi.fn(), file: vi.fn(), rename, remove: vi.fn(), move: vi.fn() })
+    const props = () => ({ rows, error: null, selectedId: null, runningIds: new Set<string>(), onSelect: () => {}, onNewChat: () => {}, onPin: async () => true, categories: control() })
+    const host = document.createElement('div')
+    document.body.append(host)
+    const root = createRoot(host)
+    const shownRows = () => host.querySelectorAll('.row-wrap').length
+    act(() => root.render(createElement(ChatList as never, props() as never)))
+    expect(shownRows()).toBe(5)
+    act(() => (host.querySelector('button.show-more') as HTMLButtonElement).click())
+    expect(shownRows()).toBe(7)
+
+    const heading = [...host.querySelectorAll('button.sect')].find(b => b.textContent?.includes('Work'))!
+    act(() => heading.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 10, clientY: 10 })))
+    const renameItem = [...host.querySelectorAll('[role=menuitem]')].find(b => b.textContent?.startsWith('Rename'))!
+    await act(async () => (renameItem as HTMLButtonElement).click())
+    expect(rename).toHaveBeenCalledWith('Work', 'Job')
+    act(() => root.render(createElement(ChatList as never, props() as never)))
+    expect([...host.querySelectorAll('button.sect')].map(b => b.textContent)).toContain('Job')
+    expect(shownRows()).toBe(7)
     act(() => root.unmount())
   })
 })

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { dueNow, forNextLaunch, keptChat, readReopenEntries, type ReopenEntry } from '../src/shared/reopenChatWindows'
-import { chatWindowRequest } from '../src/shared/chatWindows'
+import { chatWindowRequest, openedChatWindow } from '../src/shared/chatWindows'
 
 const A = 'https://a.example'
 const B = 'https://b.example'
@@ -22,13 +22,20 @@ describe('reopening chat windows after a quit (issue 931)', () => {
     expect(keptChat({ id: 's1' })).toBeNull()
   })
 
+  it('keeps the lineage root of a chat window through to the next launch (issue 3658)', () => {
+    const opened = openedChatWindow({ id: 's2', profile: 'coder', title: 'Plans', lineageRoot: 's0', draft: 'x' }, A, false)
+    expect(opened).toEqual({ host: A, id: 's2', profile: 'coder', title: 'Plans', author: undefined, lineageRoot: 's0' })
+    expect(keptChat(opened)).toEqual({ id: 's2', host: A, profile: 'coder', title: 'Plans', lineageRoot: 's0' })
+    expect(openedChatWindow({ id: 'live-call' }, A, true)).toEqual({ host: A, id: 'live-call', profile: undefined, title: undefined, author: undefined, call: true, fresh: true })
+  })
+
   it('reads the stored list, each chat once, with its place, leaving out what it cannot use', () => {
     const read = readReopenEntries([
       { chat: { id: 's1', host: A, title: 'One' }, place: { x: 10, y: 20, width: 600, height: 700, maximized: true } },
       { chat: { id: 's1', host: A } },
       { chat: { id: 's1', host: B } },
       { chat: { id: 'live-call', host: A, call: true } },
-      { chat: { id: 's2', host: A }, place: { x: 'no' } },
+      { chat: { id: 's2', host: A, lineageRoot: 's0' }, place: { x: 'no' } },
       { chat: { host: A } },
       'junk',
       null
@@ -36,7 +43,7 @@ describe('reopening chat windows after a quit (issue 931)', () => {
     expect(read).toEqual([
       { chat: { id: 's1', host: A, title: 'One' }, place: { x: 10, y: 20, width: 600, height: 700, maximized: true } },
       { chat: { id: 's1', host: B } },
-      { chat: { id: 's2', host: A } }
+      { chat: { id: 's2', host: A, lineageRoot: 's0' } }
     ])
     expect(readReopenEntries({})).toEqual([])
     expect(readReopenEntries(Array.from({ length: 10 }, (_, i) => ({ chat: { id: `s${i}`, host: A } })))).toHaveLength(6)
