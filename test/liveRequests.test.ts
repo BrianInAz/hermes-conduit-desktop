@@ -118,30 +118,30 @@ describe('two approvals or two questions in one chat (#957)', () => {
       [press, command],
       [command, press]
     ]) {
-      expect(severalWaiting(waiting, 'approval')).toBe(true)
       const result = await answerApproval(waiting, 'once')
+      expect(conduit.answerRequest).not.toHaveBeenCalled()
       expect(result.status).toBe('error')
       expect(result.error).toContain('more than one approval is waiting')
+      expect(severalWaiting(waiting, 'approval')).toBe(true)
     }
-    expect(conduit.answerRequest).not.toHaveBeenCalled()
   })
 
   it('still answers a lone approval beside a question', async () => {
     const conduit = stubConduit()
-    expect(severalWaiting([clarify(), command], 'approval')).toBe(false)
     expect(await answerApproval([clarify(), command], 'deny')).toMatchObject({ status: 'sent' })
     expect(conduit.answerRequest).toHaveBeenCalledWith('authority-1', { choice: 'deny' })
+    expect(severalWaiting([clarify(), command], 'approval')).toBe(false)
   })
 
   it('answers neither of two open questions', async () => {
     const conduit = stubConduit()
     const waiting = [clarify('q4'), clarify('q5')]
-    expect(severalWaiting(waiting, 'clarify')).toBe(true)
     const result = await answerQuestion(waiting, '2')
-    expect(result.status).toBe('error')
-    expect(result.error).toContain('more than one question is waiting')
     expect(conduit.rpcOutcome).not.toHaveBeenCalled()
     expect(conduit.answerRequest).not.toHaveBeenCalled()
+    expect(result.status).toBe('error')
+    expect(result.error).toContain('more than one question is waiting')
+    expect(severalWaiting(waiting, 'clarify')).toBe(true)
   })
 
   it('counts only questions still open', async () => {
