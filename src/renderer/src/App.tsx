@@ -215,6 +215,7 @@ import {
   KEPT_BOTS_CHANGED
 } from './state/keptHosts'
 import { categoryFiler, categoryPatch, refilingRooms, useCategoryOrder, useRoomCategories } from './state/botCategories'
+import { forgetChatCategory, useChatCategories } from './state/chatCategories'
 import { StepSummarySettings } from './components/StepSummarySettings'
 import { ReplySpeedSetting } from './components/ReplySpeedSetting'
 import { CronReportSetting } from './components/CronReportSetting'
@@ -816,6 +817,8 @@ function Shell({
   // Bot categories' order, synced as bots.categories (state/botCategories.ts).
   const categoryOrder = useCategoryOrder(status.url ?? '', connected, prefsHttp)
   const roomCategories = useRoomCategories(status.url ?? '', connected, prefsHttp)
+  // Chat categories (issue 3658), synced as chats.categories (state/chatCategories.ts).
+  const chatCategories = useChatCategories(status.url ?? '', connected, prefsHttp)
   const roomOrder = useSyncedOrder(status.url ?? '', connected, prefsHttp, 'rooms')
   const orderedRoster = useMemo(() => (roster.bots ? orderedBots(roster.bots, botOrder.order) : null), [roster.bots, botOrder.order])
   const glowBots = useMemo(() => [...(roster.bots ?? []), ...roster.hidden], [roster.bots, roster.hidden])
@@ -1752,6 +1755,8 @@ function Shell({
       if (patch === null) window.conduit.closeChatWindows([row.id])
       // A deleted chat's pins go with it.
       if (patch === null) updatePins(current => withoutChat(current, row.profile, row.id))
+      // And its category (issue 3658), from the list or the open chat's ⋯ menu.
+      if (patch === null) forgetChatCategory(status.url ?? '', row, prefsHttp)
       try {
         await mutateSession(gateway.http, row.id, row.profile, patch)
       } catch (e) {
@@ -1764,7 +1769,7 @@ function Shell({
       list.refresh()
       return true
     },
-    [list, selected.id, chat.storedId, newChat, updatePins]
+    [list, selected.id, chat.storedId, newChat, updatePins, status.url]
   )
   // A chat's own window can rename or delete it (its header's menu), and closes on a delete: the list reads again.
   const windowsOpen = chatWindowIds.length
@@ -2493,6 +2498,8 @@ function Shell({
         return gateway.http(method, path, body, timeoutMs)
       }
       await mutateSession(http, row.id, row.profile, archived === null ? null : { archived })
+      // A chat deleted from the Archived sheet leaves its category (issue 3658).
+      if (archived === null) forgetChatCategory(host, row, http)
       if (archived === true && row.pinned) {
         try {
           await mutateSession(http, row.id, row.profile, { pinned: false })
@@ -3382,6 +3389,7 @@ function Shell({
                   badgeFor={badgeFor}
                   onOpenOther={selectOtherRow}
                   onHide={() => hideList(true)}
+                  categories={chatCategories}
                   footer={offerIphone.shown ? <IPhoneAppCard onDone={offerIphone.done} /> : null}
                 />
               )}
