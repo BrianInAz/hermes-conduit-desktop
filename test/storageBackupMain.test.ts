@@ -6,14 +6,23 @@ import { tmpdir } from 'node:os'
 const dir = mkdtempSync(join(tmpdir(), 'conduit-storage-'))
 vi.mock('electron', () => ({ app: { getPath: () => dir } }))
 
-const { flushStorageBackup, resetStorageBackupForTests, saveStorageBackup, storageBackup } = await import('../src/main/storageBackup')
-const { BACKUP_UNREADABLE, restoreStorage } = await import('../src/shared/storageBackup')
+const { BACKUP_UNREADABLE, STORAGE_MARK_KEY, restoreStorage } = await import('../src/shared/storageBackup')
 const file = join(dir, 'local-storage.json')
 
+type MainBackup = typeof import('../src/main/storageBackup')
+let storageBackup: MainBackup['storageBackup']
+let saveStorageBackup: MainBackup['saveStorageBackup']
+let flushStorageBackup: MainBackup['flushStorageBackup']
+
 describe('the main process copy of local storage', () => {
-  beforeEach(() => {
+  beforeEach(async () => {
     vi.useFakeTimers()
-    resetStorageBackupForTests()
+    // A fresh module per test: the copy's state is the launch's state.
+    vi.resetModules()
+    const main = await import('../src/main/storageBackup')
+    storageBackup = main.storageBackup
+    saveStorageBackup = main.saveStorageBackup
+    flushStorageBackup = main.flushStorageBackup
     rmSync(file, { force: true })
     rmSync(`${file}.corrupt`, { force: true })
   })
@@ -27,7 +36,6 @@ describe('the main process copy of local storage', () => {
     expect(storageBackup()).toEqual({ mark: 'm', items: { 'conduit.voiceMode': 'gemini' } })
     vi.advanceTimersByTime(1000)
     expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual({ mark: 'm', items: { 'conduit.voiceMode': 'gemini' } })
-    resetStorageBackupForTests()
     expect(storageBackup()).toEqual({ mark: 'm', items: { 'conduit.voiceMode': 'gemini' } })
   })
 
@@ -62,11 +70,22 @@ describe('the main process copy of local storage', () => {
     saveStorageBackup({ mark: 'm', items: { late: 'yes' } })
     expect(JSON.parse(readFileSync(file, 'utf8')).items).toEqual({ late: 'yes' })
   })
+
+  it('debounces again after a shutdown that was called off', () => {
+    flushStorageBackup(true)
+    vi.advanceTimersByTime(20_000)
+    saveStorageBackup({ mark: 'm', items: { after: 'yes' } })
+    expect(existsSync(file)).toBe(false)
+    vi.advanceTimersByTime(1000)
+    expect(JSON.parse(readFileSync(file, 'utf8')).items).toEqual({ after: 'yes' })
+  })
 })
 
 describe('restore with storage nearly full', () => {
-  it('puts back what fits and still marks the store', () => {
+  it('leaves the store unmarked when the values do not all fit', () => {
     const map = new Map<string, string>()
+    const limit = STORAGE_MARK_KEY.length + 1 + 'a'.length + 3
+    const size = () => [...map].reduce((n, [key, value]) => n + key.length + value.length, 0)
     const storage = {
       get length() {
         return map.size
@@ -74,13 +93,15 @@ describe('restore with storage nearly full', () => {
       key: (i: number) => [...map.keys()][i] ?? null,
       getItem: (k: string) => map.get(k) ?? null,
       setItem: (k: string, v: string) => {
-        if (k === 'huge') throw new Error('QuotaExceededError')
+        if (size() + k.length + v.length > limit) throw new Error('QuotaExceededError')
         map.set(k, v)
-      }
+      },
+      removeItem: (k: string) => map.delete(k)
     }
-    const result = restoreStorage(storage, { mark: 'm', items: { huge: 'x', 'conduit.voiceMode': 'gemini' } }, () => 'n')
-    expect(result.restored).toBe(1)
-    expect(map.get('conduit.voiceMode')).toBe('gemini')
-    expect(map.get('conduit.storageMark')).toBe('m')
+    // The mark takes most of the quota: written last, it would not fit after the values.
+    const result = restoreStorage(storage, { mark: 'm', items: { a: '123', b: '456' } }, () => 'n')
+    // All or nothing: a marked store with only `a` would replace the full copy with that partial set.
+    expect(result.restored).toBe(0)
+    expect(map.size).toBe(0)
   })
 })
