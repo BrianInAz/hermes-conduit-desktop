@@ -7,6 +7,13 @@ import { forgetTranscripts } from '../src/renderer/src/state/transcriptCache'
 import { forgetChatLengths, noteChatLength } from '../src/renderer/src/state/chatLength'
 import { settleRunning } from '../src/renderer/src/state/longChat'
 import { useTranscript, useTranscriptValue } from '../src/renderer/src/state/transcriptStore'
+import { catalogChanged } from '../src/renderer/src/state/useCommands'
+
+// The composers' catalog refresh, counted (hermes-conduit issue 3695).
+vi.mock('../src/renderer/src/state/useCommands', async importOriginal => {
+  const actual = await importOriginal<typeof import('../src/renderer/src/state/useCommands')>()
+  return { ...actual, catalogChanged: vi.fn(actual.catalogChanged) }
+})
 
 type Event = { type: string; session_id?: string; payload?: unknown }
 let listeners: ((event: Event) => void)[] = []
@@ -1028,5 +1035,93 @@ describe("a new chat's context baseline", () => {
     mount(chatInApp, { storedId: 'a', connected: true, url: 'h1' })
     await settle()
     expect(baselineReads).toEqual([])
+  })
+})
+
+describe('/reload-skills (hermes-conduit issue 3695)', () => {
+  const answering = (answers: Record<string, unknown>) => {
+    const conduit = (window as unknown as { conduit: Record<string, unknown> }).conduit
+    const base = conduit.rpcOutcome as (method: string, params: Record<string, unknown>) => Promise<unknown>
+    conduit.rpcOutcome = (method: string, params: Record<string, unknown>) => {
+      if (method in answers) {
+        calls.push(method)
+        return Promise.resolve(answers[method])
+      }
+      return base(method, params)
+    }
+  }
+
+  it("reads every composer's catalog again after skills.reload, under Hermes' words", async () => {
+    vi.mocked(catalogChanged).mockClear()
+    answering({ 'skills.reload': { ok: true, result: { output: 'Added: deploy-notes' } } })
+    const hook = mount(chatInApp, { storedId: 'a', connected: true, url: 'h1' })
+    await settle()
+    await act(async () => {
+      await hook.result().command('/reload-skills', [])
+    })
+    expect(calls).toContain('skills.reload')
+    expect(calls).not.toContain('slash.exec')
+    expect(catalogChanged).toHaveBeenCalledTimes(1)
+    expect(words(hook.result().transcript)).toContain('Added: deploy-notes')
+  })
+
+  it('reads it again too when a gateway without skills.reload rescans through slash.exec', async () => {
+    vi.mocked(catalogChanged).mockClear()
+    answering({
+      'skills.reload': { ok: false, error: 'method not found', code: -32601 },
+      'slash.exec': { ok: true, result: { type: 'output', output: 'Rescanned 4 skills.' } }
+    })
+    const hook = mount(chatInApp, { storedId: 'a', connected: true, url: 'h1' })
+    await settle()
+    await act(async () => {
+      await hook.result().command('/reload-skills', [])
+    })
+    expect(calls).toContain('slash.exec')
+    expect(catalogChanged).toHaveBeenCalledTimes(1)
+  })
+
+  it('leaves the catalog alone when the reload is refused', async () => {
+    vi.mocked(catalogChanged).mockClear()
+    answering({ 'skills.reload': { ok: false, error: 'boom', code: 5000 } })
+    const hook = mount(chatInApp, { storedId: 'a', connected: true, url: 'h1' })
+    await settle()
+    await act(async () => {
+      await hook.result().command('/reload-skills', [])
+    })
+    expect(catalogChanged).not.toHaveBeenCalled()
+  })
+})
+
+describe("a refused send's turn-surface report (#899)", () => {
+  it('is forgotten under the chat it was made in when a send that resumed a reaped runtime is refused', async () => {
+    const discarded: unknown[] = []
+    const conduit = (window as unknown as { conduit: Record<string, unknown> }).conduit
+    conduit.httpOutcome = async (method: string, path: string, body: unknown) => {
+      if (path.endsWith('/capabilities')) return { ok: true, result: { capabilities: ['turn-surface', 'turn-surface-discard'] } }
+      if (method === 'POST' && path.endsWith('/turn-surface/discard')) discarded.push(body)
+      return { ok: true, result: {} }
+    }
+    const base = conduit.rpcOutcome as (method: string, params: Record<string, unknown>) => Promise<unknown>
+    let submits = 0
+    let resumed = 0
+    conduit.rpcOutcome = (method: string, params: Record<string, unknown>) => {
+      if (method === 'prompt.submit') {
+        submits++
+        // The runtime was reaped, then the send into the resumed one is refused.
+        return Promise.resolve(submits === 1 ? { ok: false, error: 'session not found', code: 4001 } : { ok: false, error: 'refused', code: 4009 })
+      }
+      if (method === 'session.resume' && ++resumed > 1) return Promise.resolve({ ok: true, result: { session_id: 'live-a2', stored_session_id: 'a', messages: [] } })
+      return base(method, params)
+    }
+    const hook = mount(chatInApp, { storedId: 'a', connected: true, url: 'h1' })
+    await settle()
+    expect(hook.result().chat.liveId).toBe('live-a')
+    await act(async () => {
+      await hook.result().send('hello')
+    })
+    await settle()
+    expect(submits).toBe(2)
+    expect(hook.result().chat.liveId).toBe('live-a2')
+    expect(discarded).toEqual([expect.objectContaining({ session_id: 'live-a' })])
   })
 })

@@ -159,6 +159,27 @@ export function inlineMath(text: string): MathSpan[] {
   // The close of a `$…$` refused for holding a whole link opens nothing: it's that pair's, not the
   // next formula's (`$$[docs](/help)$$ and $$x$$`). Formulas inside its label are still read.
   const spentCloses = new Set<number>()
+  /**
+   * The close a `$` (or `$$`, `double`) pair whose text starts at `from` would take, or -1, and where its
+   * scan stopped: at the first dollar on the line, accepted or not, or at the line's end.
+   */
+  const scanClose = (from: number, double: boolean): { found: number; stop: number } => {
+    let j = from
+    while (j < text.length && text[j] !== '\n') {
+      if (text[j] === '\\') {
+        // A backslash ending the line is a line break, not an escape.
+        if (text[j + 1] === '\n') break
+        j += 2
+        continue
+      }
+      if (text[j] === '$') {
+        if (double) return { found: text[j + 1] === '$' ? j : -1, stop: j }
+        return { found: !isSpace(text[j - 1]) && text[j + 1] !== '$' && !isWordCharacter(text[j + 1]) ? j : -1, stop: j }
+      }
+      j++
+    }
+    return { found: -1, stop: Math.min(j, text.length) }
+  }
   const spans: MathSpan[] = []
   let i = 0
   while (i < text.length) {
@@ -199,42 +220,22 @@ export function inlineMath(text: string): MathSpan[] {
       i += open
       continue
     }
-    let j = from
-    let found = -1
-    while (j < text.length && text[j] !== '\n') {
-      if (text[j] === '\\') {
-        // A backslash ending the line is a line break, not an escape.
-        if (text[j + 1] === '\n') break
-        j += 2
-        continue
-      }
-      if (text[j] === '$') {
-        if (double) {
-          if (text[j + 1] === '$') found = j
-        } else if (!isSpace(text[j - 1]) && text[j + 1] !== '$' && !isWordCharacter(text[j + 1])) {
-          found = j
-        }
-        break
-      }
-      j++
-    }
+    const { found, stop } = scanClose(from, double)
     const end = found < 0 ? -1 : found + open
     const latex = found < 0 ? '' : text.slice(from, found).trim()
     if (!latex || latex.length > MAXIMUM_LENGTH || isRefused(i, end)) {
       if (latex && holdsLink(i, end)) spentCloses.add(found)
-      // A label's own dollars stop the scan before the pair's close (`$$[a $y$ b](/help)$$`): the
-      // close right after the link is still that pair's, when it would have closed it (on the same
-      // line, and a single one not run into another dollar or a word).
-      if (found < 0) {
-        const link = inlineLinks.find(([s]) => s === from)
-        const after = link ? text[link[1] + open] : undefined
-        if (
-          link &&
-          !text.slice(from, link[1]).includes('\n') &&
-          text.slice(link[1], link[1] + open) === '$'.repeat(open) &&
-          (double || (after !== '$' && !isWordCharacter(after)))
-        )
-          spentCloses.add(link[1])
+      // A label's own dollars stop the scan before the pair's close (`$$[a $y$ b](/help)$$`,
+      // `$$x [a $y$ b](/help) $$`): the scan goes on from the label's end, through the address, and
+      // the first close it would take is the pair's. One in the address (`$[a $y$ b](/x$?q)$(x)$`)
+      // leaves the dollar after the link to open (issue 3624).
+      if (found < 0 && text[stop] === '$') {
+        const link = inlineLinks.find(([s, e]) => from <= s && s <= stop && stop < e)
+        const address = link && links.find(([s, e]) => s > link[0] && s < link[1] && e === link[1])
+        if (link && address && stop < address[0]) {
+          const carried = scanClose(address[0], double).found
+          if (carried >= link[1]) spentCloses.add(carried)
+        }
       }
       i += open
       continue

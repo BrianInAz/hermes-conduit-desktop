@@ -4424,6 +4424,21 @@
     "zh-Hans": "未重新加载任何内容：以下 MCP 服务器未能连接：{names}",
     "zh-Hant": "未重新載入任何內容：以下 MCP 伺服器未能連線：{names}"
   },
+  "These MCP servers didn't connect: {names}": {
+    "de": "Diese MCP-Server haben sich nicht verbunden: {names}",
+    "es": "Estos servidores MCP no se conectaron: {names}",
+    "fr": "Ces serveurs MCP ne se sont pas connectés : {names}",
+    "id": "Server MCP ini tidak tersambung: {names}",
+    "it": "Questi server MCP non si sono connessi: {names}",
+    "ja": "次の MCP サーバーに接続できませんでした: {names}",
+    "ko": "다음 MCP 서버가 연결되지 않았습니다: {names}",
+    "pl": "Te serwery MCP się nie połączyły: {names}",
+    "pt-BR": "Estes servidores MCP não se conectaram: {names}",
+    "ru": "Эти MCP-серверы не подключились: {names}",
+    "tr": "Şu MCP sunucuları bağlanmadı: {names}",
+    "zh-Hans": "以下 MCP 服务器未能连接：{names}",
+    "zh-Hant": "以下 MCP 伺服器未能連線：{names}"
+  },
   "Reload MCP servers from config": {
     "de": "MCP-Server aus der Konfiguration neu laden",
     "es": "Recargar los servidores MCP desde la configuración",
@@ -50102,7 +50117,7 @@
   "Hermes’ Webapp on this computer didn’t answer ({detail}). Start the gateway and try again.": {
     "de": "Hermes’ Webapp auf diesem Rechner hat nicht geantwortet ({detail}). Starte das Gateway und versuche es erneut.",
     "es": "El Webapp de Hermes en este equipo no respondió ({detail}). Inicia el gateway e inténtalo de nuevo.",
-    "fr": "Le Webapp de Hermes sur cet ordinateur n’a pas répondu ({detail}). Redémarrez le passerelle et réessayez.",
+    "fr": "Le Webapp de Hermes sur cet ordinateur n’a pas répondu ({detail}). Démarrez la passerelle et réessayez.",
     "id": "Webapp Hermes di komputer ini tidak menjawab ({detail}). Mulai gateway lalu coba lagi.",
     "it": "Il Webapp di Hermes su questo computer non ha risposto ({detail}). Avvia il gateway e riprova.",
     "ja": "このコンピューターの Hermes Webapp が応答しませんでした ({detail}). ゲートウェイを起動して再試行してください。",
@@ -50113,6 +50128,51 @@
     "tr": "Bu bilgisayardaki Hermes Webapp yanıt vermedi ({detail}). Gateway’i başlatıp tekrar deneyin.",
     "zh-Hans": "此计算机上的 Hermes Webapp 未响应（{detail}）。请启动网关后重试。",
     "zh-Hant": "此電腦上的 Hermes Webapp 未回應（{detail}）。請啟動閘道後重試。"
+  },
+  "This page is still loading. Try Mark again once it’s in.": {
+    "de": "Diese Seite lädt noch. Versuche „Markieren“ erneut, sobald sie da ist.",
+    "es": "Esta página aún se está cargando. Vuelve a probar Marcar cuando termine.",
+    "fr": "Cette page est encore en cours de chargement. Réessayez Marquer une fois qu’elle est chargée.",
+    "id": "Halaman ini masih dimuat. Coba Tandai lagi setelah halaman terbuka.",
+    "it": "Questa pagina si sta ancora caricando. Riprova Segna quando è pronta.",
+    "ja": "このページはまだ読み込み中です。読み込みが終わってから、もう一度マークしてください。",
+    "ko": "이 페이지는 아직 로드 중입니다. 다 열리면 표시를 다시 시도하세요.",
+    "pl": "Ta strona wciąż się wczytuje. Spróbuj Zaznacz ponownie, gdy się wczyta.",
+    "pt-BR": "Esta página ainda está carregando. Tente Marcar de novo quando ela abrir.",
+    "ru": "Эта страница ещё загружается. Попробуйте «Отметить» снова, когда она откроется.",
+    "tr": "Bu sayfa hâlâ yükleniyor. Sayfa açılınca İşaretle’yi yeniden deneyin.",
+    "zh-Hans": "此页面仍在加载。加载完成后再试一次“标记”。",
+    "zh-Hant": "此頁面仍在載入。載入完成後再試一次「標記」。"
+  },
+  "Opened in your computer’s browser": {
+    "de": "Im Browser des Computers geöffnet",
+    "es": "Abierta en el navegador del equipo",
+    "fr": "Ouverte dans le navigateur de l’ordinateur",
+    "id": "Dibuka di browser komputer",
+    "it": "Aperta nel browser del computer",
+    "ja": "コンピュータのブラウザで開きました",
+    "ko": "컴퓨터의 브라우저에서 열었습니다",
+    "pl": "Otwarto w przeglądarce komputera",
+    "pt-BR": "Aberta no navegador do computador",
+    "ru": "Открыто в браузере компьютера",
+    "tr": "Bilgisayarın tarayıcısında açıldı",
+    "zh-Hans": "已在电脑的浏览器中打开",
+    "zh-Hant": "已在電腦的瀏覽器中開啟"
+  },
+  "This page is too large for Conduit’s browser, so it opened from a download in your computer’s browser instead.": {
+    "de": "Diese Seite ist zu groß für den Browser von Conduit. Sie wurde deshalb als Download im Browser deines Computers geöffnet.",
+    "es": "Esta página es demasiado grande para el navegador de Conduit, así que se abrió desde una descarga en el navegador de tu equipo.",
+    "fr": "Cette page est trop volumineuse pour le navigateur de Conduit : elle s’est ouverte depuis un téléchargement dans le navigateur de votre ordinateur.",
+    "id": "Halaman ini terlalu besar untuk browser Conduit, jadi dibuka dari unduhan di browser komputer Anda.",
+    "it": "Questa pagina è troppo grande per il browser di Conduit, quindi è stata aperta da un download nel browser del tuo computer.",
+    "ja": "このページは Conduit のブラウザには大きすぎるため、ダウンロードしてコンピュータのブラウザで開きました。",
+    "ko": "이 페이지는 Conduit 브라우저에서 열기에 너무 커서, 다운로드한 뒤 컴퓨터의 브라우저에서 열었습니다.",
+    "pl": "Ta strona jest za duża dla przeglądarki Conduit, więc otwarto ją z pobranego pliku w przeglądarce komputera.",
+    "pt-BR": "Esta página é grande demais para o navegador do Conduit, então foi aberta a partir de um download no navegador do seu computador.",
+    "ru": "Эта страница слишком велика для браузера Conduit, поэтому она открыта из загрузки в браузере вашего компьютера.",
+    "tr": "Bu sayfa Conduit’in tarayıcısı için çok büyük, bu yüzden indirilip bilgisayarınızın tarayıcısında açıldı.",
+    "zh-Hans": "此页面对 Conduit 的浏览器来说太大，因此已下载并在你电脑的浏览器中打开。",
+    "zh-Hant": "此頁面對 Conduit 的瀏覽器來說太大，因此已下載並在你電腦的瀏覽器中開啟。"
   },
   "Show in Chats": {
     "de": "In Chats anzeigen",

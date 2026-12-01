@@ -131,6 +131,8 @@ export interface SharedBrowserDeps {
   onAsk?(key: string, ask: { url: string; title: string; selection?: string; link?: string; image?: string }): void
   /** A tab's page moved to another address or another tab came on screen. */
   onPageChanged?(key: string): void
+  /** A line for the browser's panels, under its bar: why something the user asked for didn't happen. */
+  onNote?(key: string, text: string): void
 }
 
 /** What the user did in a page. */
@@ -219,8 +221,10 @@ export class SharedBrowser {
    */
   private async markOn(space: Workspace, tab: Tab, at?: { x: number; y: number }): Promise<void> {
     for (let waited = 0; !tab.ready && waited < MARK_READY_WAIT_MS; waited += 100) await new Promise(resolve => setTimeout(resolve, 100))
-    // Still not in, closed, or no longer the page on screen: the keys stay where they were.
-    if (!tab.ready || !space.tabs.includes(tab) || space.activeId !== tab.id) return
+    // Closed, or no longer the page on screen: the keys stay where they were.
+    if (!space.tabs.includes(tab) || space.activeId !== tab.id) return
+    // Still not in: the bar says so, rather than Mark doing nothing (#899).
+    if (!tab.ready) return this.deps.onNote?.(space.key, t('This page is still loading. Try Mark again once it’s in.'))
     // The bot's action in flight stops first: its clicks would land on the marking and pin marks of its own.
     this.deps.onMarking?.(space.key)
     // The page has the keys while it's marked, so Escape there ends it.
@@ -757,11 +761,20 @@ export class SharedBrowser {
     contents.on('did-stop-loading', () => {
       if (!alive()) return
       tab.loading = false
-      // A page loaded again with the title it had sends no page-title-updated: the one it has is read here.
-      // A page with none answers with its address, which is no title.
-      const title = contents.getTitle()
-      if (!tab.title && title && !contents.getURL().includes(title)) tab.title = title
       this.changed(space)
+      // A page loaded again with the title it had sends no page-title-updated: the one it has is read here,
+      // from the page itself. getTitle answers a page with none with its address, so a page titled "about"
+      // at /about couldn't be told from one with no title (#899).
+      if (tab.title) return
+      const document = tab.document
+      void contents.executeJavaScript('document.title', false).then(
+        (title: unknown) => {
+          if (!alive() || tab.title || tab.document !== document || typeof title !== 'string' || !title.trim()) return
+          tab.title = title
+          this.changed(space)
+        },
+        () => undefined
+      )
     })
     contents.on('did-fail-load', (_event, code, description, _url, isMainFrame) => {
       // -3 is a load another one cut short (a redirect, a new address).
