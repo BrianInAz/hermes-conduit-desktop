@@ -74,6 +74,31 @@ describe('arranging the profile column', () => {
     done()
   })
 
+  it('closes on another right-click, and opens beside the face from the keyboard', async () => {
+    const { face, menuItem, rightClick, done } = await drawColumn()
+    rightClick(face('AYAKA'))
+    expect(menuItem('Move Later')).toBeTruthy()
+    // Another menu's opener that stops the event, as WorkPanel's cards do.
+    const card = document.createElement('div')
+    card.addEventListener('contextmenu', e => e.stopPropagation())
+    document.body.append(card)
+    act(() => void card.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 400, clientY: 300 })))
+    expect(menuItem('Move Later')).toBeUndefined()
+    card.remove()
+    // One face's menu to another's.
+    rightClick(face('AYAKA'))
+    rightClick(face('CHONGYUN'))
+    expect(document.querySelectorAll('[role="menu"]').length).toBe(1)
+    expect(document.querySelector('.profile-column-menu-head')?.textContent).toContain('CHONGYUN')
+    rightClick(document.body)
+    expect(menuItem('Move Later')).toBeUndefined()
+    act(() => void face('BENNETT').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 0, clientY: 0 })))
+    const menu = document.querySelector<HTMLElement>('[role="menu"]')!
+    expect(menu.style.left).toBe('51px')
+    expect(menu.style.top).toBe('106px')
+    done()
+  })
+
   it('offers no moves, and no drag, without a place to keep the order', async () => {
     const { face, menuItem, rightClick, onProfile, done } = await drawColumn({ onMove: undefined })
     rightClick(face('BENNETT'))
