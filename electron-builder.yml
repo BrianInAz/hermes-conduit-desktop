@@ -21,6 +21,10 @@ files:
   - out/**
   - package.json
 asarUnpack: []
+# The Mac launcher gets a Mach-O UUID of its own before signing (issue 902):
+# macOS Local Network privacy tells apps apart by it, and Electron's stock one
+# is shared by every app on the same Electron.
+afterPack: ./scripts/mac-executable-uuid.mjs
 # Link invites (conduit://link/…) opened from another app come to Conduit.
 protocols:
   - name: Conduit Link

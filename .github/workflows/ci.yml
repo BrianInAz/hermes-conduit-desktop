@@ -59,6 +59,23 @@ jobs:
         run: pnpm package
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+      # Issue 902: the packed universal launcher must carry a Mach-O UUID of its
+      # own (scripts/mac-executable-uuid.mjs), never Electron's stock one, and
+      # still have a valid signature after the patch.
+      - name: Mac launcher has its own UUID
+        if: runner.os == 'macOS'
+        run: |
+          app=release/mac-universal/Conduit.app
+          stock=$(dwarfdump --uuid node_modules/electron/dist/Electron.app/Contents/MacOS/Electron | awk '{print $2}')
+          ours=$(dwarfdump --uuid "$app/Contents/MacOS/Conduit" | awk '{print $2}')
+          echo "Electron: $stock"; echo "Conduit: $ours"
+          [ "$(echo "$ours" | wc -l)" -eq 2 ] || { echo "expected two slices"; exit 1; }
+          for u in $ours; do
+            if echo "$stock" | grep -qx "$u"; then echo "launcher still has Electron's UUID $u"; exit 1; fi
+          done
+          # Verified as a copy: in place, codesign checks the whole unsigned app.
+          cp "$app/Contents/MacOS/Conduit" "$RUNNER_TEMP/Conduit"
+          codesign --verify --verbose "$RUNNER_TEMP/Conduit"
       - uses: actions/upload-artifact@v4
         with:
           name: conduit-${{ runner.os }}
