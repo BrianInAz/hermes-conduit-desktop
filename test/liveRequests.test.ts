@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { PendingRequest } from '../src/shared/ipc'
-import { answerApproval, answerQuestion, answerWords, delegatedAnswer, isApprove, isDeny, pickedChoices, questionOpen, requestUpdate, unmarkedAnswer } from '../src/renderer/src/state/liveRequests'
+import { answerApproval, answerQuestion, answerWords, delegatedAnswer, isApprove, isDeny, pickedChoices, questionOpen, requestUpdate, severalWaiting, unmarkedAnswer } from '../src/renderer/src/state/liveRequests'
 
 const approval = (id = 'a1'): PendingRequest => ({
   id,
@@ -104,6 +104,52 @@ describe('answering the chat by voice', () => {
     const other = clarify('q3')
     await answerQuestion([other], 'skip')
     expect(locks.at(-1)).toEqual({ request_id: 'q3', question_id: 'one', answer: null })
+  })
+})
+
+describe('two approvals or two questions in one chat (#957)', () => {
+  // A held shared-browser press asks with Hermes' approval shape, so it waits beside Hermes' own approval.
+  const press = approval('conduit-ask-guard1')
+  const command = approval('authority-1')
+
+  it('answers neither approval, in either order, and says why', async () => {
+    const conduit = stubConduit()
+    for (const waiting of [
+      [press, command],
+      [command, press]
+    ]) {
+      expect(severalWaiting(waiting, 'approval')).toBe(true)
+      const result = await answerApproval(waiting, 'once')
+      expect(result.status).toBe('error')
+      expect(result.error).toContain('more than one approval is waiting')
+    }
+    expect(conduit.answerRequest).not.toHaveBeenCalled()
+  })
+
+  it('still answers a lone approval beside a question', async () => {
+    const conduit = stubConduit()
+    expect(severalWaiting([clarify(), command], 'approval')).toBe(false)
+    expect(await answerApproval([clarify(), command], 'deny')).toMatchObject({ status: 'sent' })
+    expect(conduit.answerRequest).toHaveBeenCalledWith('authority-1', { choice: 'deny' })
+  })
+
+  it('answers neither of two open questions', async () => {
+    const conduit = stubConduit()
+    const waiting = [clarify('q4'), clarify('q5')]
+    expect(severalWaiting(waiting, 'clarify')).toBe(true)
+    const result = await answerQuestion(waiting, '2')
+    expect(result.status).toBe('error')
+    expect(result.error).toContain('more than one question is waiting')
+    expect(conduit.rpcOutcome).not.toHaveBeenCalled()
+    expect(conduit.answerRequest).not.toHaveBeenCalled()
+  })
+
+  it('counts only questions still open', async () => {
+    stubConduit(() => ({ status: 'ok', remaining: [] }))
+    const done = clarify('q6')
+    await answerQuestion([done], '1')
+    await answerQuestion([done], '1')
+    expect(severalWaiting([done, clarify('q7')], 'clarify')).toBe(false)
   })
 })
 
