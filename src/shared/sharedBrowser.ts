@@ -351,13 +351,13 @@ export interface BotGuard {
   always: Allowance[]
 }
 
-/** The user allowed a held press after the bot stopped waiting: the chat tells the bot to go ahead. */
 /** Words the app has for the line under a browser's bar. */
 export interface BrowserNote {
   key: string
   text: string
 }
 
+/** The user allowed a held press after the bot stopped waiting: the chat tells the bot to go ahead. */
 export interface BrowserGoAhead {
   key: string
   sessionId: string
@@ -400,6 +400,11 @@ export interface SharedBrowserApi {
   noteChat(chat: BrowserChat): void
   /** The page on screen, with what's selected on it, for a message sent with it. */
   viewing(key: string): Promise<BrowserViewing | null>
+  /**
+   * A call's voice works the browser beside the chat this window shows: `action` look, open (`url`), scroll
+   * (`to`), back, forward, reload or read (`start`). The answer is for the voice model (main/sharedBrowserVoice.ts).
+   */
+  voice(ask: Record<string, unknown>): Promise<Record<string, unknown>>
   /** Closes a bot's tabs and signs its browser out of every site. */
   clear(key: string): Promise<void>
   /** A bot's guard: its level and the sites where a kind of press is always allowed. */
