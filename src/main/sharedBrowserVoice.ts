@@ -9,7 +9,7 @@
  * the guard that holds a press that buys, sends or deletes. Answers are
  * written for a model that speaks: short, with no list of the page's controls.
  */
-import { typedAddress } from '../shared/sharedBrowser'
+import { drawnPageName, typedAddress } from '../shared/sharedBrowser'
 import { MARKING_NOTE } from './sharedBrowserMarks'
 import { NO_PAGE, NOT_ON_SCREEN, PAUSED, USER_BUSY, type PageRead } from './sharedBrowserBot'
 
@@ -72,7 +72,11 @@ interface VoiceTab {
   url: string
 }
 
-const named = (tab: { title: string; url: string }) => ({ title: tab.title.slice(0, TITLE_CHARS), address: tab.url.slice(0, ADDRESS_CHARS) })
+/** A tab by title and address; a page Hermes drew by its file's name, since the address the app made for it is no place to send anyone. */
+const named = (tab: { title: string; url: string }) => {
+  const drawn = drawnPageName(tab.url)
+  return drawn === null ? { title: tab.title.slice(0, TITLE_CHARS), address: tab.url.slice(0, ADDRESS_CHARS) } : { title: tab.title.slice(0, TITLE_CHARS), drawn_by_hermes: drawn.slice(0, TITLE_CHARS) }
+}
 
 /** What's up in the browser: the page on screen and the other tabs, by title and address. No page text. */
 export function voiceLook(state: { tabs: readonly VoiceTab[]; activeId: string | null; paused?: boolean }, shown = true): Record<string, unknown> {
@@ -83,7 +87,7 @@ export function voiceLook(state: { tabs: readonly VoiceTab[]; activeId: string |
     success: true,
     ...(page ? { page: named(page) } : { note: VOICE_NO_PAGE }),
     ...(others.length ? { other_tabs: others.slice(0, VOICE_TABS_MAX).map(named), ...(others.length > VOICE_TABS_MAX ? { more_tabs: others.length - VOICE_TABS_MAX } : {}) } : {}),
-    // Whether the browser is showing beside the chat, or its tab is closed: a call starts knowing the page only when it shows.
+    // Whether the browser is showing, beside the chat or in its own window, or its tab is closed: a call starts knowing the page only when it shows.
     showing: shown,
     ...(state.paused ? { paused: true } : {})
   }
