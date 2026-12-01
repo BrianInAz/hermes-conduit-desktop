@@ -85,7 +85,7 @@ export const sameBoards = (a: readonly PlacedBoard[] | undefined, b: readonly Pl
   a === b || (!!a && !!b && a.length === b.length && a.every((x, i) => x.id === b[i]!.id && x.board === b[i]!.board && x.key === b[i]!.key))
 
 /** The kinds drawn here; a composed card too, when all of it can be (`drawnCard`). */
-export const DRAWN = new Set(['stats', 'table', 'checklist', 'list', 'progress', 'callout', 'status', 'steps', 'timeline', 'contact'])
+const DRAWN = new Set(['stats', 'table', 'checklist', 'list', 'progress', 'callout', 'status', 'steps', 'timeline', 'contact'])
 
 /** A composed card's elements drawn here; an icon names an SF Symbol, so it draws nothing. Fields wait on Conduit's chat. */
 const DRAWN_ELEMENTS = new Set(['text', 'metric', 'badge', 'image', 'progress', 'divider', 'icon', 'button'])
@@ -105,10 +105,33 @@ export const drawnButton = (button: Record<string, unknown>): boolean =>
  */
 export function drawnCard(card: Card): boolean {
   if (card.type !== 'composed') return DRAWN.has(card.type)
-  if (!list(card.actions).every(drawnButton)) return false
-  return list(card.sections).every(section =>
-    list(section.items).every(item => DRAWN_ELEMENTS.has(text(item.kind)) && (item.kind !== 'button' || drawnButton(item)))
-  )
+  const actions = list(card.actions)
+  if (!actions.every(drawnButton)) return false
+  const items = list(card.sections).flatMap(section => list(section.items))
+  if (!items.every(item => DRAWN_ELEMENTS.has(text(item.kind)) && (item.kind !== 'button' || drawnButton(item)))) return false
+  // Never blank: something on the card must show, or its Markdown, which had the words, stays.
+  return actions.length > 0 || items.some(shows)
+}
+
+/** An image drawn here: only one on https. */
+export const drawnImage = (url: unknown): boolean => /^https:\/\//i.test(text(url))
+
+/** Whether a composed card's element shows anything (an icon, a divider or an empty text draws nothing to read). */
+function shows(item: Record<string, unknown>): boolean {
+  switch (item.kind) {
+    case 'text':
+    case 'badge':
+      return text(item.text).trim() !== ''
+    case 'metric':
+      return text(item.value).trim() !== ''
+    case 'image':
+      return drawnImage(item.url)
+    case 'progress':
+    case 'button':
+      return true
+    default:
+      return false
+  }
 }
 
 const object = (value: unknown): Record<string, unknown> | null => {

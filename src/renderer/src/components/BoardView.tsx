@@ -1,6 +1,6 @@
 import { memo, useState } from 'react'
 import { t } from '@shared/i18n'
-import { dialable, drawnButton, list, mailtoLink, number, people, share, smsLink, strings, text, textRecipient, type Board, type Card, type Person } from '../state/boards'
+import { dialable, drawnButton, drawnImage, list, mailtoLink, number, people, share, smsLink, strings, text, textRecipient, type Board, type Card, type Person } from '../state/boards'
 import { Icon } from './icons'
 import { Markdown } from './Markdown'
 
@@ -93,6 +93,7 @@ function CardButtons({ buttons }: { buttons: Record<string, unknown>[] }) {
 }
 
 const TONES: Record<string, string> = { good: 'good', bad: 'bad', warning: 'warning', accent: 'accent' }
+const ROLES = new Set(['heading', 'body', 'caption', 'mono'])
 
 /** A composed card, after the phone's: its sections of elements, each section's buttons under them. */
 function Composed({ card }: { card: Card }) {
@@ -102,7 +103,7 @@ function Composed({ card }: { card: Card }) {
         const items = list(section.items)
         return (
           <div key={index} className={section.layout === 'row' ? 'shown-composed-row' : 'shown-composed-section'}>
-            {items.filter(item => item.kind !== 'button').map((item, number) => <ComposedElement key={number} element={item} />)}
+            {items.filter(item => item.kind !== 'button').map((item, at) => <ComposedElement key={at} element={item} />)}
             <CardButtons buttons={items.filter(item => item.kind === 'button')} />
           </div>
         )
@@ -115,7 +116,8 @@ function ComposedElement({ element }: { element: Record<string, unknown> }) {
   const tone = TONES[text(element.tone)]
   switch (element.kind) {
     case 'text': {
-      const role = text(element.role) || 'body'
+      const asked = text(element.role)
+      const role = ROLES.has(asked) ? asked : 'body'
       return <div className={[`shown-composed-${role}`, tone].filter(Boolean).join(' ')}>{text(element.text)}</div>
     }
     case 'metric':
@@ -129,7 +131,7 @@ function ComposedElement({ element }: { element: Record<string, unknown> }) {
     case 'badge':
       return <span className={['shown-composed-badge', tone].filter(Boolean).join(' ')}>{text(element.text)}</span>
     case 'image':
-      return /^https:\/\//i.test(text(element.url)) ? <img className="shown-composed-image" src={text(element.url)} alt={text(element.label)} referrerPolicy="no-referrer" /> : null
+      return drawnImage(element.url) ? <img className="shown-composed-image" src={text(element.url)} alt={text(element.label)} referrerPolicy="no-referrer" /> : null
     case 'progress':
       return (
         <div className="shown-progress">
