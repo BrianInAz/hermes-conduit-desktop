@@ -70,7 +70,7 @@ import {
   toolResult,
   type AgentFrame
 } from '../state/localLive'
-import { ANSWER_APPROVAL, ANSWER_QUESTION, answerApproval, answerQuestion, openQuestion, requestUpdate } from '../state/liveRequests'
+import { ANSWER_APPROVAL, ANSWER_QUESTION, answerApproval, answerQuestion, openQuestion, requestUpdate, severalWaiting } from '../state/liveRequests'
 import { approvalView, clarifyQuestions } from '../state/needsYou'
 import { newCallId, saveCall, type CallResume, type CallTurn } from '../state/voiceSave'
 import { Icon } from './icons'
@@ -616,6 +616,8 @@ export function LocalLiveCall({
   const runTurn = async (id: string, words: string) => {
     if (!words) return say(id, '')
     const waiting = live.current.requests
+    // Two approvals wait (a held browser press and a Hermes approval, say): a plain yes can't say which, so each is answered on its card (#957).
+    if (severalWaiting(waiting, 'approval')) return say(id, NEEDS_INPUT_LINE())
     // A plain yes or no to the approval Hermes waits on: it goes on, and its reply is spoken in this turn.
     const approval = waiting.find(r => r.method === 'approval')
     const decision = approval ? plainDecision(words) : null
@@ -630,6 +632,7 @@ export function LocalLiveCall({
     }
     // The answer to the question Hermes asks: its next question is read out, or its reply goes on here.
     const clarify = waiting.find(r => r.method === 'clarify' && openQuestion(r))
+    if (clarify && severalWaiting(waiting, 'clarify')) return say(id, NEEDS_INPUT_LINE())
     if (clarify) {
       const result = await answerQuestion(waiting, spokenChoice(words))
       if (ended.current || turn.current?.id !== id) return
@@ -1054,16 +1057,18 @@ export function LocalLiveCall({
       told.current.add(request.id)
       const current = turn.current
       if (!current) {
-        const update = agent.current ? requestUpdate(request) : null
+        const update = agent.current ? requestUpdate(request, requests) : null
         if (update) updates.current.push(update)
         continue
       }
       if (request.method === 'approval') {
         const view = approvalView(request.params)
-        say(current.id, approvalLine(view.description || view.command || ''))
+        // Beside another approval a yes can't say which (runTurn answers neither), so the cards are named instead (#957).
+        say(current.id, severalWaiting(requests, 'approval') ? NEEDS_INPUT_LINE() : approvalLine(view.description || view.command || ''))
       } else {
         const question = openQuestion(request)
-        say(current.id, question ? spokenQuestion(question, clarifyQuestions(request.params).length > 1) : NEEDS_INPUT_LINE())
+        const ask = question && !severalWaiting(requests, 'clarify')
+        say(current.id, ask ? spokenQuestion(question, clarifyQuestions(request.params).length > 1) : NEEDS_INPUT_LINE())
       }
     }
   }, [requests])

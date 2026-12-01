@@ -764,7 +764,7 @@ export function GrokLiveCall({
     for (const request of requests) {
       if (told.current.has(request.id)) continue
       told.current.add(request.id)
-      const update = requestUpdate(request)
+      const update = requestUpdate(request, requests)
       if (update) updates.current.push(update)
     }
   }, [requests])

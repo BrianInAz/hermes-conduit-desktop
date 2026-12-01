@@ -73,6 +73,22 @@ export function openQuestion(request: PendingRequest): ClarifyQuestion | null {
 /** Whether the chat has a question still open to answer by voice. */
 export const questionOpen = (requests: PendingRequest[]) => requests.some(r => r.method === 'clarify' && openQuestion(r) !== null)
 
+const approvals = (requests: PendingRequest[]) => requests.filter(r => r.method === 'approval')
+const openQuestions = (requests: PendingRequest[]) => requests.filter(r => r.method === 'clarify' && openQuestion(r))
+
+/**
+ * Whether more than one approval (or more than one open question) waits in the chat, say a held shared-browser
+ * press and a Hermes approval. A spoken yes or answer names neither, so which one it meant would be a guess:
+ * nothing is answered and the user answers each on its card, as on the phone (`.severalWaiting`, #957).
+ */
+export const severalWaiting = (requests: PendingRequest[], method: 'approval' | 'clarify') =>
+  (method === 'approval' ? approvals(requests) : openQuestions(requests)).length > 1
+
+const SEVERAL_APPROVALS =
+  "Not answered: more than one approval is waiting in this chat, so a yes or no can't say which. Tell the user to answer each on its card in the chat."
+const SEVERAL_QUESTIONS =
+  "Not answered: more than one question is waiting in this chat, so an answer can't say which. Tell the user to answer each on its card in the chat."
+
 /**
  * What a GPT-Live delegation answers the chat's open question with, or null when it answers none: the words
  * after "Answer:", else the user's own words since the last delegation. GPT-Live often leaves a delegation's
@@ -108,15 +124,25 @@ function questionText(question: ClarifyQuestion): string {
   return `Hermes asks the user: ${clip(question.question)}${choices ? ` Choices: ${choices}.` : ''}${question.multiSelect ? ' They may pick several.' : ''} Ask them, then answer with what they say.`
 }
 
-/** What Conduit tells the model about a request Hermes now waits on; null when there's nothing to ask. */
-export function requestUpdate(request: PendingRequest): string | null {
+/**
+ * What Conduit tells the model about a request Hermes now waits on; null when there's nothing to ask. `waiting` is
+ * everything the chat waits on: beside another approval (or another open question), a spoken answer can't say which,
+ * so the model is told to send the user to the cards instead of asking (#957).
+ */
+export function requestUpdate(request: PendingRequest, waiting: PendingRequest[] = [request]): string | null {
   if (request.method === 'approval') {
     const view = approvalView(request.params)
     const command = view.command ? ` (${clip(view.command, 200)})` : ''
-    return `[Conduit] Hermes needs the user's OK to go on: ${clip(view.description)}${command}. Tell them what it asks to do and ask whether to allow it once.`
+    const asked = `[Conduit] Hermes needs the user's OK to go on: ${clip(view.description)}${command}.`
+    return severalWaiting(waiting, 'approval')
+      ? `${asked} More than one approval is waiting in this chat, so a yes or no can't say which. Tell them what it asks to do and that they answer each on its card in the chat.`
+      : `${asked} Tell them what it asks to do and ask whether to allow it once.`
   }
   const question = openQuestion(request)
-  return question ? `[Conduit] ${questionText(question)}` : null
+  if (!question) return null
+  return severalWaiting(waiting, 'clarify')
+    ? `[Conduit] Hermes asks the user: ${clip(question.question)} More than one question is waiting in this chat, so an answer can't say which. Tell them what it asks and that they answer each on its card in the chat.`
+    : `[Conduit] ${questionText(question)}`
 }
 
 type Answer = Record<string, string>
@@ -125,6 +151,7 @@ type Answer = Record<string, string>
 export async function answerApproval(requests: PendingRequest[], choice: string): Promise<Answer> {
   const request = requests.find(r => r.method === 'approval')
   if (!request) return { status: 'error', error: "Hermes isn't waiting on an approval in this chat." }
+  if (severalWaiting(requests, 'approval')) return { status: 'error', error: SEVERAL_APPROVALS }
   if (choice !== 'once' && choice !== 'deny') return { status: 'error', error: 'choice must be once or deny.' }
   let ok: boolean
   try {
@@ -150,6 +177,7 @@ export async function answerQuestion(requests: PendingRequest[], answer: string)
   const request = requests.find(r => r.method === 'clarify' && openQuestion(r))
   const question = request ? openQuestion(request) : null
   if (!request || !question) return { status: 'error', error: "Hermes isn't waiting on a question in this chat." }
+  if (severalWaiting(requests, 'clarify')) return { status: 'error', error: SEVERAL_QUESTIONS }
   const words = answer.trim()
   if (!words) return { status: 'error', error: 'No answer was given. Ask the user again.' }
   const picked = pickedChoices(words, question)

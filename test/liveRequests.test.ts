@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { PendingRequest } from '../src/shared/ipc'
-import { answerApproval, answerQuestion, answerWords, delegatedAnswer, isApprove, isDeny, pickedChoices, questionOpen, requestUpdate, unmarkedAnswer } from '../src/renderer/src/state/liveRequests'
+import { answerApproval, answerQuestion, answerWords, delegatedAnswer, isApprove, isDeny, pickedChoices, questionOpen, requestUpdate, severalWaiting, unmarkedAnswer } from '../src/renderer/src/state/liveRequests'
 
 const approval = (id = 'a1'): PendingRequest => ({
   id,
@@ -40,6 +40,18 @@ describe('answering the chat by voice', () => {
       "[Conduit] Hermes needs the user's OK to go on: Delete the build folder (rm -rf build). Tell them what it asks to do and ask whether to allow it once."
     )
     expect(requestUpdate(clarify())).toBe('[Conduit] Hermes asks the user: Which city? Choices: 1. Paris; 2. Rome. Ask them, then answer with what they say.')
+  })
+
+  it('sends the user to the cards when a second approval or question joins one already waiting (#957)', () => {
+    const [first, second] = [approval('a1'), approval('a2')]
+    expect(requestUpdate(second, [first, second])).toBe(
+      "[Conduit] Hermes needs the user's OK to go on: Delete the build folder (rm -rf build). More than one approval is waiting in this chat, so a yes or no can't say which. Tell them what it asks to do and that they answer each on its card in the chat."
+    )
+    expect(requestUpdate(clarify('q2'), [clarify('q1'), clarify('q2')])).toBe(
+      "[Conduit] Hermes asks the user: Which city? More than one question is waiting in this chat, so an answer can't say which. Tell them what it asks and that they answer each on its card in the chat."
+    )
+    // An approval beside one question is still asked as usual.
+    expect(requestUpdate(first, [clarify(), first])).toBe(requestUpdate(first))
   })
 
   it('reads choice numbers, and words that are no number as the answer itself', () => {
@@ -104,6 +116,52 @@ describe('answering the chat by voice', () => {
     const other = clarify('q3')
     await answerQuestion([other], 'skip')
     expect(locks.at(-1)).toEqual({ request_id: 'q3', question_id: 'one', answer: null })
+  })
+})
+
+describe('two approvals or two questions in one chat (#957)', () => {
+  // A held shared-browser press asks with Hermes' approval shape, so it waits beside Hermes' own approval.
+  const press = approval('conduit-ask-guard1')
+  const command = approval('authority-1')
+
+  it('answers neither approval, in either order, and says why', async () => {
+    const conduit = stubConduit()
+    for (const waiting of [
+      [press, command],
+      [command, press]
+    ]) {
+      const result = await answerApproval(waiting, 'once')
+      expect(conduit.answerRequest).not.toHaveBeenCalled()
+      expect(result.status).toBe('error')
+      expect(result.error).toContain('more than one approval is waiting')
+      expect(severalWaiting(waiting, 'approval')).toBe(true)
+    }
+  })
+
+  it('still answers a lone approval beside a question', async () => {
+    const conduit = stubConduit()
+    expect(await answerApproval([clarify(), command], 'deny')).toMatchObject({ status: 'sent' })
+    expect(conduit.answerRequest).toHaveBeenCalledWith('authority-1', { choice: 'deny' })
+    expect(severalWaiting([clarify(), command], 'approval')).toBe(false)
+  })
+
+  it('answers neither of two open questions', async () => {
+    const conduit = stubConduit()
+    const waiting = [clarify('q4'), clarify('q5')]
+    const result = await answerQuestion(waiting, '2')
+    expect(conduit.rpcOutcome).not.toHaveBeenCalled()
+    expect(conduit.answerRequest).not.toHaveBeenCalled()
+    expect(result.status).toBe('error')
+    expect(result.error).toContain('more than one question is waiting')
+    expect(severalWaiting(waiting, 'clarify')).toBe(true)
+  })
+
+  it('counts only questions still open', async () => {
+    stubConduit(() => ({ status: 'ok', remaining: [] }))
+    const done = clarify('q6')
+    await answerQuestion([done], '1')
+    await answerQuestion([done], '1')
+    expect(severalWaiting([done, clarify('q7')], 'clarify')).toBe(false)
   })
 })
 
