@@ -257,6 +257,61 @@ describe('sending', () => {
   })
 })
 
+describe('a user row with pictures', () => {
+  // Hermes' inline_images=false read: a line break before each picture, the context part joined straight on.
+  const stored = 'This is what I see.\n[image]\n[image]<memory-context>m</memory-context>\n\n[Conduit: A plugin note.]\n\n<details>x</details>'
+  const userOf = (display_metadata: unknown, text = stored) => {
+    const item = fromHistory([{ role: 'user', text, row_id: 1, display_metadata } as never]).find(i => i.kind === 'user')
+    return item && item.kind === 'user' ? { text: item.text, attachments: item.attachments ?? [] } : null
+  }
+
+  it('shows the typed words from typed_ask, its pictures as attachments', () => {
+    const typed_ask = 'This is what I see.\n@image:/tmp/x.png\n@image:/tmp/y.png'
+    const want = {
+      text: 'This is what I see.',
+      attachments: [
+        { kind: 'image', value: '/tmp/x.png' },
+        { kind: 'image', value: '/tmp/y.png' }
+      ]
+    }
+    expect(userOf({ typed_ask })).toEqual(want)
+    expect(userOf(JSON.stringify({ typed_ask }))).toEqual(want)
+  })
+
+  it('cuts the context after `[image]` lines when there is no typed_ask', () => {
+    expect(userOf(null)).toEqual({ text: 'This is what I see.', attachments: [] })
+    expect(userOf({ typed_ask: '  ' })).toEqual({ text: 'This is what I see.', attachments: [] })
+    expect(userOf({}, 'One picture\n[image]<memory-context>m</memory-context>\n\n[Conduit: A plugin note.]')).toEqual({
+      text: 'One picture',
+      attachments: []
+    })
+  })
+
+  it("adds a stored row's own attachment that typed_ask doesn't name, and none from the context", () => {
+    const text = 'Hi\n[Image attached at: /tmp/b.png]\n[image]<memory-context>m</memory-context>\n\n[Conduit: see [Image attached at: /tmp/other.png]]'
+    expect(userOf({ typed_ask: 'Hi\n@image:/tmp/a.png' }, text)).toEqual({
+      text: 'Hi',
+      attachments: [
+        { kind: 'image', value: '/tmp/a.png' },
+        { kind: 'image', value: '/tmp/b.png' }
+      ]
+    })
+  })
+
+  it("keeps an `[image]` line in typed_ask, a live message and a pending send as written", () => {
+    const words = 'Explain this:\n[image]\nKeep this sentence.'
+    expect(userOf({ typed_ask: words })).toEqual({ text: words, attachments: [] })
+    expect(play([{ type: 'user.message', payload: { text: words } }]).items).toMatchObject([{ kind: 'user', text: words }])
+    expect(addPendingUser(emptyTranscript, words).items).toMatchObject([{ kind: 'user', text: words }])
+  })
+
+  it('keeps its `[screenshot]` pictures as before', () => {
+    const text = 'Look\n[Image attached at: /tmp/x.png]\n[screenshot]\n[Conduit: A plugin note.]'
+    expect(userOf(null, text)).toEqual({ text: 'Look', attachments: [{ kind: 'image', value: '/tmp/x.png' }] })
+    expect(userOf({ typed_ask: 'Look\n@image:/tmp/x.png' }, text)).toEqual({ text: 'Look', attachments: [{ kind: 'image', value: '/tmp/x.png' }] })
+  })
+})
+
 describe('reactions', () => {
   const reply = (rowId?: number) =>
     fromHistory([
