@@ -35,7 +35,24 @@ export interface PcResult {
   elements?: { index: number; role: string; label: string }[]
   windows?: { app: string; title: string }[]
   apps?: string[]
+  /** The driver's verdict on an input action (its action-result contract). */
+  effect?: string
+  route?: string
+  delivery?: string
+  escalation?: { target: string; reason: string }
+  hint?: string
 }
+
+/** How type and key reach the window: without raising it, or brought forward. */
+export type Delivery = 'background' | 'foreground'
+
+/**
+ * Where keys go when the bot doesn't say: into the captured window without raising it,
+ * so the user keeps working in theirs, on the Mac and Windows alike (issue 1092, Eric
+ * 2026-12-02). The driver's verdict says whether they landed; when it doesn't confirm
+ * (a Notepad tab the user isn't on, Excel's grid) the bot asks for foreground.
+ */
+export const DEFAULT_DELIVERY: Delivery = 'background'
 
 /** The window a chat's last capture picked, and that capture's snapshot. */
 export interface Target {
@@ -121,15 +138,45 @@ export function parseKeys(keys: string): { key: string; modifiers: string[] } {
 
 const fail = (message: string, code?: string): PcResult => ({ ok: false, message, ...(code ? { code } : {}) })
 
+/**
+ * The driver's verdict, passed on so the bot can tell an action that landed from one
+ * that may have done nothing: effect and route on an action, code on a refusal, and
+ * the escalation and hint it recommends (background by element, then by pixel, then
+ * foreground).
+ */
+export function verdictOf(result: ToolResult): Partial<PcResult> {
+  const sc = (result.structuredContent ?? {}) as Record<string, unknown>
+  const out: Partial<PcResult> = {}
+  if (str(sc.effect)) out.effect = str(sc.effect)
+  if (str(sc.route)) out.route = str(sc.route)
+  const delivery = sc.delivery as Record<string, unknown> | undefined
+  if (delivery && str(delivery.mode)) out.delivery = str(delivery.mode)
+  const escalation = sc.escalation as Record<string, unknown> | undefined
+  const target = escalation ? str(escalation.target) || str(escalation.recommended) : ''
+  if (target) out.escalation = { target, reason: str(escalation!.reason) }
+  const error = (sc.error ?? {}) as Record<string, unknown>
+  const hint = str(sc.hint) || str(error.hint) || str(sc.suggestion)
+  if (hint) out.hint = hint.slice(0, 400)
+  const code = str(sc.code) || str(error.code)
+  if ((result.isError || out.effect === 'refused') && code) out.code = code
+  return out
+}
+
 function done(result: ToolResult, fallback: string): PcResult {
   const text = textOf(result)
-  return result.isError ? fail(text || 'The action failed.') : { ok: true, message: text || fallback }
+  const verdict = verdictOf(result)
+  return result.isError
+    ? { ...fail(text || 'The action failed.'), ...verdict }
+    : { ok: verdict.effect !== 'refused', message: text || fallback, ...verdict }
 }
 
 export class Executor {
   private targets = new Map<string, Target>()
 
-  constructor(private readonly client: DriverClient) {}
+  constructor(
+    private readonly client: DriverClient,
+    private readonly platform: NodeJS.Platform = process.platform
+  ) {}
 
   forget(session?: string) {
     if (session) this.targets.delete(session)
@@ -174,8 +221,12 @@ export class Executor {
         const windows = windowsOf(await this.client.callTool('list_windows', { on_screen_only: false }))
         const window = pickWindow(windows, str(a.app))
         if (!window) return fail(`No window of ${str(a.app)} is open. Use launch_app to open it.`, 'no_window')
-        const result = await this.client.callTool('bring_to_front', { pid: window.pid, window_id: window.windowId })
         this.targets.set(session, { pid: window.pid, windowId: window.windowId, app: window.app, snapshot: null })
+        // focus_app only aims the next actions at the window, as computer_use's does,
+        // unless the bot asks to raise it.
+        if (a.raise_window !== true)
+          return this.after(session, { ok: true, message: `The next actions go to ${window.app}, without bringing it to the front.` }, a, window.app)
+        const result = await this.client.callTool('bring_to_front', { pid: window.pid, window_id: window.windowId })
         return this.after(session, done(result, `${window.app} is in front.`), a, window.app)
       }
       case 'wait': {
@@ -186,6 +237,7 @@ export class Executor {
     }
 
     if (!target) return needTarget()
+    const delivery: Delivery = a.delivery_mode === 'background' || a.delivery_mode === 'foreground' ? a.delivery_mode : DEFAULT_DELIVERY
     const modifiers = Array.isArray(a.modifiers) ? a.modifiers.filter((m): m is string => typeof m === 'string') : []
     let result: ToolResult
     switch (request.action) {
@@ -228,19 +280,19 @@ export class Executor {
         break
       }
       case 'type': {
-        const front = await this.toFront(target)
+        const front = await this.toFront(target, delivery)
         if (front) return front
-        result = await this.client.callTool('type_text', { ...where(target), text: str(a.text), delivery_mode: 'foreground' })
+        result = await this.client.callTool('type_text', { ...where(target), text: str(a.text), delivery_mode: delivery })
         break
       }
       case 'key': {
         const { key, modifiers: held } = parseKeys(str(a.keys))
         if (!key) return fail(`Couldn't read the key in ${JSON.stringify(str(a.keys))}.`)
-        const front = await this.toFront(target)
+        const front = await this.toFront(target, delivery)
         if (front) return front
         // press_key with modifiers, not hotkey: on a modern (XAML) window hotkey only looks for a
         // menu accelerator and fails on ctrl+s; press_key sends the keys themselves (Asuka, 2026-11-27).
-        result = await this.client.callTool('press_key', { ...where(target), key, ...(held.length ? { modifiers: held } : {}), delivery_mode: 'foreground' })
+        result = await this.client.callTool('press_key', { ...where(target), key, ...(held.length ? { modifiers: held } : {}), delivery_mode: delivery })
         break
       }
       case 'set_value': {
@@ -255,14 +307,16 @@ export class Executor {
   }
 
   /**
-   * Keys go to the window in front, the way the user's own typing would. The driver's
-   * background delivery posts them to a window handle instead, and in an app with tabs
-   * (Notepad) that can be a tab the user isn't looking at, unseen by the next capture
-   * (Asuka, 2026-11-27). So the target comes to the front first, and if it can't, nothing
+   * Foreground keys on Windows go to the window in front, the way the user's own typing
+   * would: background keys post to a window handle, and in an app with tabs (Notepad) that
+   * can be a tab the user isn't looking at (Asuka, 2026-11-27), which is why the bot asks
+   * for foreground there. So the target comes to the front first, and if it can't, nothing
    * is typed: keys would land in whatever window is in front instead.
+   * On a Mac the driver's own foreground delivery raises the window for the keys and then
+   * gives the user's window back, so it isn't raised here and stays behind afterwards.
    */
-  private async toFront(target: Target): Promise<PcResult | null> {
-    if (target.screen) return null
+  private async toFront(target: Target, delivery: Delivery): Promise<PcResult | null> {
+    if (target.screen || delivery === 'background' || this.platform === 'darwin') return null
     try {
       const focused = await this.client.callTool('bring_to_front', { pid: target.pid, window_id: target.windowId })
       if (!focused.isError) return null
