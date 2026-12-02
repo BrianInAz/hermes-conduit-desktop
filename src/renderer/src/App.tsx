@@ -56,6 +56,7 @@ import {
   stepTab,
   tabTarget,
   claimSentSelection,
+  draftTakesBot,
   type WorkspaceTab,
   type WorkspaceTabs
 } from './state/workspaceTabs'
@@ -135,7 +136,7 @@ import { ModelsPage } from './components/ModelsPage'
 import { HostActions } from './components/HostActions'
 import { hostReachable, updateBanner, useHostActions } from './state/hostActions'
 import { ArtifactsPanel, type OtherStore } from './components/ArtifactsPanel'
-import { includedInAll, readLeftOut } from './state/profileGroups'
+import { includedInAll, readLeftOut, soleBotInAll } from './state/profileGroups'
 import { CapabilitiesPage } from './components/CapabilitiesPage'
 import { onAppsDirectory, type AppsRequest } from './state/appsDirectory'
 import { onModelsSettings, type ModelsRequest } from './state/modelsLink'
@@ -614,12 +615,23 @@ function Shell({
   const chatProfileRef = useRef(chatProfile)
   const chatPane = useRef<HTMLElement>(null)
   chatProfileRef.current = chatProfile
+  // The bots shown, once read (below): a New Chat that asked for no bot takes All's one bot (issue 1041).
+  const rosterBots = useRef<Bot[] | null>(null)
+  const newChatBot = () => chatProfileRef.current ?? soleBotInAll(rosterBots.current, readLeftOut()) ?? undefined
+  // A draft opened before the roster was read, the launch's own, a New Chat's or a new chat link's: it takes All's one
+  // bot once it is, while nothing was sent from it.
+  const draftAwaitingRoster = useRef<number | null>(selected.draft ?? null)
+  const draftSent = useRef(false)
+  draftSent.current = !!(chat.liveId || chat.storedId)
   // `profile`: the one New Chat under All was asked for; else the profile chosen in the column.
   const newChat = useCallback((profile?: string) => {
     setArchivedOpen(false)
     setSection('chats')
     // Each New Chat is a draft of its own: the picks of the one before don't carry into it (only the Project chip keeps them).
-    setSelected({ id: null, profile: profile ?? chatProfileRef.current ?? undefined, draft: ++draftCount.current })
+    const draft = ++draftCount.current
+    const bot = profile ?? newChatBot()
+    draftAwaitingRoster.current = !bot && rosterBots.current === null ? draft : null
+    setSelected({ id: null, profile: bot, draft })
   }, [])
 
   // The Mac's menu bar sends its shortcuts; elsewhere the window reads Ctrl and the same key.
@@ -669,7 +681,8 @@ function Shell({
     const draft = ++draftCount.current
     setArchivedOpen(false)
     setSection('chats')
-    setSelected({ id: null, profile: request.profile ?? chatProfileRef.current ?? undefined, ...(request.title ? { title: request.title } : {}), draft })
+    setSelected({ id: null, profile: request.profile ?? newChatBot(), ...(request.title ? { title: request.title } : {}), draft })
+    draftAwaitingRoster.current = !request.profile && !chatProfileRef.current && rosterBots.current === null ? draft : null
     if (!request.text) return
     // Asked only about text the dialog shows whole; longer text waits in the composer, where it can all be read.
     const asks = request.sends && request.text.trim().length <= NEW_CHAT_PREVIEW_MAX
@@ -807,6 +820,14 @@ function Shell({
   }, [])
 
   const roster = useBots(connected, status.url ?? '')
+  rosterBots.current = roster.bots
+  useEffect(() => {
+    const draft = draftAwaitingRoster.current
+    if (draft === null || roster.bots === null) return
+    draftAwaitingRoster.current = null
+    const bot = chatProfileRef.current ? null : soleBotInAll(roster.bots, readLeftOut())
+    if (bot) setSelected(s => draftTakesBot(s, draft, bot, draftSent.current))
+  }, [roster.bots])
   // The phone's tab layout, kept for this dashboard's next launch (not this one: the page is already open).
   useEffect(() => {
     if (!connected || !status.url) return
@@ -1580,7 +1601,7 @@ function Shell({
   }
   /** The strip's +: a new chat, in the profile the list shows, in a tab of its own. */
   const newTab = () => {
-    const profile = chatProfileRef.current ?? selected.profile
+    const profile = chatProfileRef.current ?? selected.profile ?? newChatBot()
     setTabs(tabs => openInNewTab(tabs, { id: null, profile }, nextTabKey()))
     newChat(profile)
   }
@@ -2532,7 +2553,7 @@ function Shell({
         // An archived chat's tab closes, as a deleted one's does; on screen, the tab beside it shows.
         const dropped = dropChatTabs(tabsRef.current, row)
         if (dropped.tabs !== tabsRef.current) setTabs(dropped.tabs)
-        const next = dropped.show ? tabTarget(dropped.show) : { id: null, profile: chatProfileRef.current ?? undefined, draft: ++draftCount.current }
+        const next = dropped.show ? tabTarget(dropped.show) : { id: null, profile: newChatBot(), draft: ++draftCount.current }
         setSelected(current => sameProfileAs(current.profile, row.profile) &&
           (current.id === row.id || (current === selected && chat.storedId === row.id))
           ? next
@@ -3340,7 +3361,7 @@ function Shell({
                   connected={connected}
                   selectedId={chat.storedId ?? selected.id}
                   onSelect={item => setSelected({ id: item.id, profile: item.profile ?? chatProfile ?? undefined, title: item.title })}
-                  onNewChat={(folder, project) => setSelected({ id: null, profile: project.profile ?? chatProfile ?? undefined, folder, draft: ++draftCount.current })}
+                  onNewChat={(folder, project) => setSelected({ id: null, profile: project.profile ?? newChatBot(), folder, draft: ++draftCount.current })}
                   onClose={() => setProjectsOpen(false)}
                   isUnread={projectChatUnread}
                   runningIds={runningIds}
