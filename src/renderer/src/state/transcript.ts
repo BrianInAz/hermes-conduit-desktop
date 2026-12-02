@@ -726,12 +726,30 @@ export function applyEvent(state: TranscriptState, event: { type: string; payloa
     }
     case 'tool.start': {
       const toolId = str(payload.tool_id) ?? nextKey('tool')
+      // Some providers number their calls per turn (`functions.web_search:0`), and Hermes sends `""` for a call with
+      // no id, so a call can carry an earlier one's id: its row takes a key of its own, as two rows under one key
+      // leave one on the page after it goes.
+      const key = state.items.some(item => item.key === `tool-${toolId}`) ? nextKey('tool') : `tool-${toolId}`
       const name = str(payload.name)
       // Keep the current name verbatim for tool routing and classification.
       const legacyTitleName = !name?.trim() ? str(payload.tool_name)?.trim() : undefined
+      // A start sent again for a call still running (a resync) is the same call: its card stays one card. Calls
+      // with no id all share `""`, so those are never taken for each other.
+      const running = toolId ? state.items.findLastIndex(item => item.kind === 'tool' && item.toolId === toolId) : -1
+      if (running >= 0 && (state.items[running] as ToolItem).status === 'running') {
+        const prior = state.items[running] as ToolItem
+        const items = [...state.items]
+        items[running] = {
+          ...prior,
+          ...(name ? { name } : {}),
+          ...(legacyTitleName ? { legacyTitleName } : {}),
+          context: str(payload.context) ?? str(payload.preview) ?? prior.context
+        }
+        return { ...state, items }
+      }
       const item: ToolItem = {
         kind: 'tool',
-        key: `tool-${toolId}`,
+        key,
         toolId,
         name: name ?? 'tool',
         ...(legacyTitleName ? { legacyTitleName } : {}),
@@ -743,10 +761,12 @@ export function applyEvent(state: TranscriptState, event: { type: string; payloa
     }
     case 'tool.complete': {
       const toolId = str(payload.tool_id)
-      const started = state.items.find((item): item is ToolItem => item.kind === 'tool' && item.toolId === toolId)
+      // The newest call under the id: an earlier turn's call numbered the same keeps its own result.
+      const at = state.items.findLastIndex(item => item.kind === 'tool' && item.toolId === toolId)
+      const started = at < 0 ? undefined : (state.items[at] as ToolItem)
       const plan = isPlanTool(str(payload.name) ?? started?.name) ? parsePlan(payload.result) : null
-      const items = state.items.map(item =>
-        item.kind === 'tool' && item.toolId === toolId
+      const items = state.items.map((item, index) =>
+        index === at && item.kind === 'tool'
           ? {
               ...item,
               status: 'done' as const,
