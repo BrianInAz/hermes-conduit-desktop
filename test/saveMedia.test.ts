@@ -3,7 +3,7 @@ import { mkdtemp, readFile, readdir, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { ReadableStream } from 'node:stream/web'
-import { dataUrlBytes as hostBytes, hostFileName, hostFilePath, isDashboardPage, isPartOf, kanbanAttachmentPath, chatExportPath, chatExportName, isDownloadPath, streamToFile, STALE_PART_MS } from '../src/main/hostFiles'
+import { dataUrlBytes as hostBytes, hostFileName, hostFilePath, isDashboardPage, isPartOf, kanbanAttachmentPath, chatExportPath, chatExportName, isDownloadPath, isMissingRoutePage, streamToFile, STALE_PART_MS } from '../src/main/hostFiles'
 import { copyPicture, dataUrlBytes, pictureFileName } from '../src/renderer/src/state/saveMedia'
 
 describe('saving pictures, files and audio to this computer', () => {
@@ -35,12 +35,23 @@ describe('saving pictures, files and audio to this computer', () => {
     expect(chatExportName('', '')).toBe('Chat export.json')
     expect(chatExportName('con', 'abc')).toBe('con chat.json')
     expect(chatExportName('COM1', 'abc')).toBe('COM1 chat.json')
+    expect(chatExportName('con.txt', 'abc')).toBe('con chat.txt.json')
+    expect(chatExportName('Console notes', 'abc')).toBe('Console notes.json')
     expect(isDownloadPath('/api/sessions/x/export')).toBe(true)
     expect(isDownloadPath('/api/sessions/x/export?profile=p')).toBe(true)
     expect(isDownloadPath('/api/fs/download?path=%2Fx')).toBe(true)
     expect(isDownloadPath('/api/sessions/x/export/other')).toBe(false)
     expect(isDownloadPath('/api/sessions/x/messages')).toBe(false)
     expect(isDownloadPath('/api/sessions/x/y/export')).toBe(false)
+  })
+
+  it("tells an older Hermes' missing-route page from a proxy's error page", () => {
+    expect(isMissingRoutePage(404, 'text/html; charset=utf-8')).toBe(true)
+    expect(isMissingRoutePage(405, 'text/html')).toBe(true)
+    expect(isMissingRoutePage(404, 'application/json')).toBe(false)
+    expect(isMissingRoutePage(502, 'text/html')).toBe(false)
+    expect(isMissingRoutePage(403, 'text/html')).toBe(false)
+    expect(isMissingRoutePage(404, null)).toBe(false)
   })
 
   it('names the file from the host path, safely', () => {

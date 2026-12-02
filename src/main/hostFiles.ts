@@ -37,14 +37,14 @@ export function chatExportPath(id: string, profile?: string): string {
   return profile && profile !== 'default' ? `${path}?profile=${encodeURIComponent(profile)}` : path
 }
 
-/** Windows' device names, which can't be a file's name with any suffix. */
-const RESERVED_NAME = /^(?:con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³])$/i
+/** Windows' device names, which can't start a file's name before its first dot, whatever follows. */
+const RESERVED_NAME = /^(?:con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³])(?:\.|$)/i
 
 /** The save dialog's name for a chat's export: its title, safe as a file name, or the start of its id. */
 export function chatExportName(title: string, id: string): string {
   const clean = title.replace(/[<>:"/\\|?*\u0000-\u001f]/g, ' ').replace(/\s+/g, ' ').trim().replace(/^\.+|\.+$/g, '').trim()
   const name = clean.slice(0, 120).trim() || `Chat ${id.replace(/[^\w-]/g, '').slice(0, 8) || 'export'}`
-  return `${RESERVED_NAME.test(name) ? `${name} chat` : name}.json`
+  return `${RESERVED_NAME.test(name) ? name.replace(/^[^.]+/, (device) => `${device} chat`) : name}.json`
 }
 
 /**
@@ -62,6 +62,15 @@ export function isDownloadPath(path: string): boolean {
  */
 export function isDashboardPage(contentType: string | null, filename: string): boolean {
   return /text\/html/i.test(contentType ?? '') && !/\.x?html?$/i.test(filename.trim())
+}
+
+/**
+ * Whether a refused download was the dashboard's page saying it has no such
+ * route (an older Hermes): HTML with 404 or 405. A proxy's HTML error page
+ * (502, 503, 403) is a failure to try again, not a missing route.
+ */
+export function isMissingRoutePage(status: number, contentType: string | null): boolean {
+  return (status === 404 || status === 405) && /text\/html/i.test(contentType ?? '')
 }
 
 /** `/api/fs/download`, `/api/fs/read-data-url` or `/api/fs/read-text` for `path`, in a profile's scope when it isn't the default. */
