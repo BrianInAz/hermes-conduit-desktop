@@ -260,7 +260,9 @@ export const SECRET_KIND = `function (el) {
     var auto = ' ' + (el.getAttribute('autocomplete') || '').toLowerCase() + ' ';
     if (/ (current-password|new-password|one-time-code) /.test(auto)) { return 'password'; }
     var named = ((el.getAttribute('name') || '') + ' ' + (el.id || '')).toLowerCase();
-    if (/\\b(otp|totp|mfa|2fa|one.?time.?(code|password)|verification.?code|auth.?code|security.?pin)\\b/.test(named)) { return 'password'; }
+    // A field the code goes in, by name (email_otp, sms_code); not one the code is sent to (otp-email, mfa-phone).
+    if (!(/(otp|totp|mfa|2fa)[_.-]?(e.?mail|phone|mobile|address)/.test(named) && !/(code|password|pin)/.test(named))
+        && /(^|[^a-z0-9])(otp|totp|mfa|2fa|passcode|one.?time.?(code|password)|verification.?code|auth(entication)?.?code|security.?pin|(sms|email|login|text).?code)([^a-z0-9]|$)/.test(named)) { return 'password'; }
     if (/ cc-(number|csc|exp|exp-month|exp-year) /.test(auto)) { return 'card'; }
     var hint = ((el.getAttribute('name') || '') + ' ' + (el.id || '')).toLowerCase();
     if (/card.?(number|num|no)\\b|cardnumber|\\bcc.?(number|num)\\b|\\bcvc\\b|\\bcvv\\b|\\bcsc\\b|security.?code/.test(hint)) { return 'card'; }
