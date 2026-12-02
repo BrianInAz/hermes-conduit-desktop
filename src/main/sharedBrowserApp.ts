@@ -13,7 +13,7 @@ import { IPC, type GatewayEventMessage } from '../shared/ipc'
 import { askWindow, botAddress, browserKey, isWebAddress, parseBrowserKey, siteOf, type BrowserAsk, type BrowserBot, type BrowserChat, type BrowserClosed, type BrowserCommand, type BrowserGoAhead, type BrowserNote, type BrowserPlace, type BrowserViewing } from '../shared/sharedBrowser'
 import { writeFileAtomic } from './atomicWrite'
 import { SharedBrowser, type HumanInput } from './sharedBrowser'
-import { LaterOpens, MAX_SELECTION_CHARS, NOT_ON_SCREEN, NOT_READY, NO_PAGE, PAUSED, READ_PAGE_TEXT, READ_SELECTION, READ_WAIT_MS, STILL_LOADING_NOTE, USER_BUSY, WorkingLine, answer, failure, userDid, windowText, withTabs } from './sharedBrowserBot'
+import { LaterOpens, MAX_SELECTION_CHARS, NOT_ON_SCREEN, NOT_READY, NO_PAGE, PAUSED, READ_PAGE_TEXT, READ_SELECTION, READ_WAIT_MS, STILL_LOADING_NOTE, USER_BUSY, WorkingLine, answer, failure, LOOK_ACTION, LOOK_NOT_ON_SCREEN, NO_PICTURE, pictureOf, userDid, windowText, withTabs } from './sharedBrowserBot'
 import {
   GUARD_LEVELS,
   GuardBook,
@@ -30,7 +30,7 @@ import {
   type GuardLevel,
   type PressProbe
 } from './sharedBrowserGuard'
-import { RELOADED, actOnPage, actionFrom, landed, restScript, stopped, type HandsGuard, type HandsResult, type StopReason } from './sharedBrowserHands'
+import { HIDE_SECRETS, RELOADED, SHOW_SECRETS, actOnPage, actionFrom, landed, restScript, stopped, type HandsGuard, type HandsResult, type StopReason } from './sharedBrowserHands'
 import { MARKING_NOTE } from './sharedBrowserMarks'
 import { VOICE_NO_BROWSER, VOICE_READS_OFF, VOICE_READ_CHARS, voiceAsk, voiceDid, voiceLook, voiceRead } from './sharedBrowserVoice'
 import {
@@ -108,6 +108,8 @@ const MOST_ANSWERED = 500
 const COULD_NOT_ASK = 'Conduit could not ask the user to allow this, so nothing was pressed. Tell the user what you were about to press and let them decide.'
 
 const sleep = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms))
+/** How long a look waits for its picture before it gives up (and puts the page's hidden fields back). */
+const LOOK_CAPTURE_MS = 5000
 
 /** An approval the app asks of the user for a chat (connection.ts `ask`). */
 export interface UserAsk {
@@ -558,6 +560,64 @@ export function installSharedBrowser(deps: SharedBrowserAppDeps = {}): SharedBro
     }
   }
 
+  /**
+   * A picture of the page as the user sees it, when the bot asks to look (drive_preview action `look`).
+   * Taken of the page on screen, bringing the panel up as the bot's hands do: a page nobody shows isn't
+   * drawn. The plugin hands the picture to the model as an image, or has Hermes' vision model describe it
+   * to one that can't see images.
+   */
+  const look = async (found: { key: string; contentsId: number; host: string; sessionId: string }): Promise<Record<string, unknown>> => {
+    const { key } = found
+    const page = browser.active(key)
+    if (!page?.url) return failure(NO_PAGE)
+    const hands = await handsFor(found)
+    if (!hands) return failure(LOOK_NOT_ON_SCREEN)
+    line.began(key, { host: found.host, sessionId: found.sessionId })
+    try {
+      const loading = () => browser.state(key).tabs.find(tab => tab.id === hands.tabId)?.loading === true
+      for (let waited = 0; waited < READ_WAIT_MS && loading(); waited += 100) await sleep(100)
+      // A secret field's characters and a payment form's frame are out of the picture, as they are out of the page's words.
+      // Whatever happens to the picture, they are put back: a hide that half ran included.
+      let screenshot: string | null = null
+      try {
+        await hands.contents.executeJavaScript(HIDE_SECRETS, true)
+        screenshot = await Promise.race([
+          hands.contents.capturePage().then(image => pictureOf(image)),
+          sleep(LOOK_CAPTURE_MS).then(() => null)
+        ])
+      } catch {
+        screenshot = null
+      } finally {
+        await hands.contents.executeJavaScript(SHOW_SECRETS, true).catch(() => undefined)
+      }
+      if (!screenshot) return failure(NO_PICTURE)
+      const shown = browser.active(key)
+      return answer({
+        success: true,
+        url: shown?.url ?? page.url,
+        title: shown?.title ?? page.title,
+        screenshot,
+        ...(loading() ? { note: STILL_LOADING_NOTE } : {})
+      })
+    } finally {
+      line.ended(key)
+    }
+  }
+
+  /**
+   * A look in its turn among the browser's actions, one at a time like the hands' (`act`): two chats of one
+   * bot share a browser, and two looks at once would put back each other's hidden fields wrong.
+   */
+  const lookInTurn = (found: { key: string; contentsId: number; host: string; sessionId: string }): Promise<Record<string, unknown>> => {
+    const before = queue.get(found.key) ?? Promise.resolve()
+    const mine = before.then(() => look(found)).catch(() => failure(NO_PICTURE))
+    queue.set(found.key, mine)
+    void mine.finally(() => {
+      if (queue.get(found.key) === mine) queue.delete(found.key)
+    })
+    return mine
+  }
+
   /** The page on screen for the bot's hands, bringing the panel up in the chat's window when it's closed. */
   const handsFor = async (found: { key: string; contentsId: number }) => {
     let hands = browser.hands(found.key)
@@ -775,6 +835,7 @@ export function installSharedBrowser(deps: SharedBrowserAppDeps = {}): SharedBro
         line.began(found.key, { host, sessionId: String(params.session_id) })
         return read(found.key, params).finally(() => line.ended(found.key))
       }
+      if (method === 'preview.act' && String(params.action ?? '').trim().toLowerCase() === LOOK_ACTION) return lookInTurn({ ...found, host, sessionId: String(params.session_id) })
       return act({ ...found, host, sessionId: String(params.session_id) }, params, id)
     }
   }
