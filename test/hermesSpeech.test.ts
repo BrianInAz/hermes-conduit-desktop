@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest'
 import {
   CONFIG_UNSET_PATH,
+  compatiblePreset,
+  isOwnVoiceServer,
+  leaveCompatibleService,
+  pickOpenAI,
+  sampleRateTitle,
+  usesCompatibleService,
   fieldProblem,
   rowProviderId,
   saveFields,
@@ -49,7 +55,7 @@ describe("Hermes' speech providers", () => {
   })
 
   it('edits the keys Hermes reads: Nous through OpenAI, ElevenLabs by id', () => {
-    expect(speechFields('nous', 'tts').map(f => f.key)).toEqual(['tts.openai.model', 'tts.openai.language', 'tts.openai.voice', 'tts.openai.base_url', 'tts.openai.speed'])
+    expect(speechFields('nous', 'tts').map(f => f.key)).toEqual(['tts.openai.model', 'tts.openai.language', 'tts.openai.voice', 'tts.openai.speed'])
     expect(speechFields('elevenlabs', 'tts').map(f => f.key)).toEqual(['tts.elevenlabs.voice_id', 'tts.elevenlabs.model_id', 'tts.elevenlabs.base_url'])
     expect(speechFields('elevenlabs', 'stt').map(f => f.key)).toEqual(['stt.elevenlabs.model_id', 'stt.elevenlabs.language'])
     expect(speechFields('xiaomi_mimo', 'tts').map(f => f.key)).toContain('tts.xiaomi_mimo.delivery_instructions')
@@ -103,6 +109,85 @@ function hermes(file: Record<string, any>, plugin = true) {
   }
   return { http, calls, file }
 }
+
+describe("Speaks with's OpenAI-compatible service (hermes-conduit#3724)", () => {
+  it("counts an address that isn't OpenAI's own", () => {
+    expect(isOwnVoiceServer('')).toBe(false)
+    expect(isOwnVoiceServer('https://api.openai.com/v1')).toBe(false)
+    expect(isOwnVoiceServer('api.openai.com/v1')).toBe(false)
+    expect(isOwnVoiceServer('https://api.fish.audio/compat/v1')).toBe(true)
+    expect(isOwnVoiceServer('chatterbox.local:4123')).toBe(true)
+  })
+
+  it('fills in fish.audio by its host, with its 44.1 kHz stream', () => {
+    expect(compatiblePreset(' api.fish.audio/compat/v1 ')?.sampleRate).toBe('44100')
+    expect(compatiblePreset('https://fish.audio.example.com/v1')).toBeUndefined()
+    expect(sampleRateTitle('44100')).toBe('44.1 kHz')
+    expect(sampleRateTitle('24000')).toBe('24 kHz')
+  })
+
+  it("is OpenAI's speech pointed at another address", () => {
+    expect(usesCompatibleService({ tts: { provider: 'openai', openai: { base_url: 'https://api.fish.audio/compat/v1' } } })).toBe(true)
+    expect(usesCompatibleService({ tts: { provider: 'openai' } })).toBe(false)
+    expect(usesCompatibleService({ tts: { provider: 'elevenlabs', openai: { base_url: 'https://api.fish.audio/compat/v1' } } })).toBe(false)
+  })
+})
+
+describe('leaving the OpenAI-compatible service', () => {
+  it("takes out what it set, so OpenAI gets neither the service's key nor its voice", async () => {
+    const host = hermes({ tts: { provider: 'openai', openai: { base_url: 'https://api.fish.audio/compat/v1', pcm_sample_rate: 44100, api_key: 'fish', voice: 'v1', model: 's1', speed: 1.2 } } })
+    await leaveCompatibleService(host.http, 'furina')
+    expect(host.file).toEqual({ tts: { provider: 'openai', openai: { speed: 1.2 } } })
+    expect(host.calls).toEqual(['GET /api/config?profile=furina', `POST ${CONFIG_UNSET_PATH}?profile=furina`])
+  })
+
+  it('says to update a plugin without the route, and leaves the service as it was', async () => {
+    const service = { tts: { provider: 'openai', openai: { base_url: 'https://api.fish.audio/compat/v1', api_key: 'fish' } } }
+    const host = hermes(structuredClone(service), false)
+    await expect(leaveCompatibleService(host.http, 'default')).rejects.toThrow(/Update the Conduit plugin/)
+    expect(host.file).toEqual(service)
+  })
+})
+
+describe("picking Hermes' OpenAI speech for the service", () => {
+  const host = (providers: unknown, answer: unknown = { ok: true }) => {
+    const calls: string[] = []
+    const file: Record<string, any> = { tts: { provider: 'edge' } }
+    const http: Http = async (method, path, body) => {
+      calls.push(`${method} ${path}`)
+      if (method === 'GET' && path.startsWith('/api/tools/')) {
+        if (providers instanceof Error) throw providers
+        return { providers }
+      }
+      if (method === 'GET') return structuredClone(file)
+      if (path.startsWith('/api/tools/')) return answer
+      Object.assign(file.tts, (body as { config: { tts: object } }).config.tts)
+      return undefined
+    }
+    return { http, calls, file }
+  }
+
+  it("picks through Hermes' provider route when it lists OpenAI's row, writing no config", async () => {
+    const h = host([{ name: 'OpenAI TTS', tts_provider: 'openai' }])
+    await pickOpenAI(h.http, 'furina', 'furina')
+    expect(h.calls).toEqual(['GET /api/tools/toolsets/tts/config?profile=furina', 'PUT /api/tools/toolsets/tts/provider?profile=furina'])
+    expect(h.file).toEqual({ tts: { provider: 'edge' } })
+  })
+
+  it('writes the provider in the config when no row lists it, or the toolset answers nothing', async () => {
+    for (const providers of [[{ name: 'Microsoft Edge TTS', tts_provider: 'edge' }], new Error('down')]) {
+      const h = host(providers)
+      await pickOpenAI(h.http, undefined, 'default')
+      expect(h.file.tts.provider).toBe('openai')
+      expect(h.calls).not.toContain('PUT /api/tools/toolsets/tts/provider')
+    }
+  })
+
+  it("says Hermes' error when its route refuses", async () => {
+    const h = host([{ name: 'OpenAI TTS', tts_provider: 'openai' }], { error: 'OpenAI needs a key' })
+    await expect(pickOpenAI(h.http, undefined, 'default')).rejects.toThrow('OpenAI needs a key')
+  })
+})
 
 describe('clearing a Hermes speech setting', () => {
   const fields = speechFields('openai', 'tts')
