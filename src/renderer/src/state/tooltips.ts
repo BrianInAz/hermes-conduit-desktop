@@ -84,13 +84,13 @@ export function installTooltips(doc: Document = document, delay = TIP_DELAY_MS, 
       const el = record.target as HTMLElement
       if (record.attributeName === 'title' && held?.el === el) {
         const now = el.getAttribute('title')
-        // Removed: the control has no help any more, so there's nothing to give back.
-        if (now === null) {
+        // Removed or emptied by the page (our own writes are taken with takeRecords): the control has no help any
+        // more, so there's nothing to show or give back.
+        if (!now) {
           held = null
           if (target?.el === el) hide()
           continue
         }
-        if (now === '') continue
         // Changed: these are its words now; empty it again.
         held.text = now
         setTitle(el, '')
@@ -155,6 +155,8 @@ export function installTooltips(doc: Document = document, delay = TIP_DELAY_MS, 
 
   const show = (el: HTMLElement, via: Via) => {
     clearTimeout(timer)
+    // A control gone during the delay gets no card, not even for a frame at the corner.
+    if (!el.isConnected) return
     if (target?.el !== el) unlink()
     target = { el, via }
     observe()
@@ -206,10 +208,10 @@ export function installTooltips(doc: Document = document, delay = TIP_DELAY_MS, 
       quieted = null
     }
   }
-  const onDown = () => {
+  const onDown = (e: PointerEvent) => {
     keyboard = false
-    const el = target?.el ?? held?.el
-    if (el) quieted = el
+    // Only the control pressed stays quiet, not one a keyboard tooltip was showing for.
+    quieted = helpFor(e.target)
     hide()
     // A press isn't moving on to the next control: that one waits as usual.
     hiddenAt = -Infinity
