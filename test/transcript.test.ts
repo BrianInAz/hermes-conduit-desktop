@@ -422,4 +422,44 @@ describe('a turn boundary while rows move', () => {
     state = play([{ type: 'message.start' }, { type: 'message.delta', payload: { text: 'Next.' } }, { type: 'message.complete', payload: {} }], state)
     expect(reactionTarget(state, state.items.at(-1)!.key)).toEqual({ newest_role: 'assistant' })
   })
+
+  it('names no newest reply after a hidden turn stopped before it drew one', () => {
+    let state = play([{ type: 'message.start' }, { type: 'message.delta', payload: { text: 'Done.' } }, { type: 'message.complete', payload: {} }])
+    const key = state.items[0]!.key
+    expect(reactionTarget(state, key)).toEqual({ newest_role: 'assistant' })
+    // The hidden turn is stopped before it draws anything: the earlier reply isn't this turn's newest reply.
+    state = play([{ type: 'message.start' }, { type: 'message.interrupted' }], state)
+    expect(state.turnFrom).toBe(1)
+    expect(reactionTarget(state, key)).toBeNull()
+    // The complete that follows the stop still knows where the turn began, so it names none either.
+    state = play([{ type: 'message.complete', payload: {} }], state)
+    expect(state.turnFrom).toBeUndefined()
+    expect(reactionTarget(state, key)).toBeNull()
+    // A late, duplicate interrupt has no turn of ours to recount: it leaves the turn's end alone rather than
+    // taking the earlier reply as this turn's and naming it again.
+    state = play([{ type: 'message.interrupted' }], state)
+    expect(reactionTarget(state, key)).toBeNull()
+  })
+
+  it('names the reply a stopped turn drew before it was stopped', () => {
+    let state = play([{ type: 'message.start' }, { type: 'message.delta', payload: { text: 'Earlier.' } }, { type: 'message.complete', payload: {} }])
+    state = play([{ type: 'message.start' }, { type: 'message.delta', payload: { text: 'Half an answer.' } }, { type: 'session.interrupted' }], state)
+    expect(reactionTarget(state, state.items.at(-1)!.key)).toEqual({ newest_role: 'assistant' })
+    expect(reactionTarget(state, state.items[0]!.key)).toBeNull()
+  })
+
+  it('names the half answer a stopped turn drew before a steer', () => {
+    let state = play([{ type: 'message.start' }, { type: 'message.delta', payload: { text: 'Checking the export.' } }, { type: 'message.complete', payload: {} }])
+    // A turn of yours: its row is there before the turn begins.
+    state = play([{ type: 'user.message', payload: { text: 'Total Q3?' } }, { type: 'message.start' }], state)
+    state = play([{ type: 'message.delta', payload: { text: 'Half an answer.' } }], state)
+    // Typed while it runs: a steer joins the turn after the reply already drawn, and isn't a turn of its own.
+    state = play([{ type: 'user.message', payload: { text: 'And Q4?', display_kind: 'steer' } }], state)
+    const reply = state.items.findIndex(i => i.kind === 'assistant' && 'text' in i && i.text === 'Half an answer.')
+    state = play([{ type: 'session.interrupted' }], state)
+    expect(reactionTarget(state, state.items[reply]!.key)).toEqual({ newest_role: 'assistant' })
+    // The complete that follows the stop agrees instead of clearing the naming again.
+    state = play([{ type: 'message.complete', payload: {} }], state)
+    expect(reactionTarget(state, state.items[reply]!.key)).toEqual({ newest_role: 'assistant' })
+  })
 })
