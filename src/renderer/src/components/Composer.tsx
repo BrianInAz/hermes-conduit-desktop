@@ -21,6 +21,7 @@ import { replySpeedLabel, replySpeedSpoken } from '../state/replySpeeds'
 import type { ComposerReplySpeed } from '../state/useReplySpeeds'
 import { Spinner } from './Spinner'
 import { sendKeys, stopKeys } from '../state/shortcuts'
+import { enterSendsNow, useEnterSends } from '../state/returnKey'
 
 const onMac = () => window.conduit.platform === 'darwin'
 import { promptCacheChipLabel, promptCacheChipTitle } from '../state/promptCache'
@@ -82,6 +83,8 @@ interface Props {
   onDrafting?: (drafting: boolean) => void
   /** The model chip's click: the Model panel. Without it the chip only shows the model. */
   onModel?: () => void
+  /** Set while YOLO is on for this chat: the message box is marked, and Turn off does the Model panel's switch (issue 1061). */
+  yolo?: { onTurnOff?: () => void }
   /** How full the chat's context window is; the ring (shown from the start, at 0% until Hermes says, as the phone's) opens the Context panel. */
   context?: ContextWindow
   onContext?: () => void
@@ -111,7 +114,7 @@ const chatReply = (reply: ReplyReference, draft: string) => replyEnvelope(reply.
 export const dictationClips = new ClipInbox(typeof indexedDB === 'undefined' ? memoryClipStore() : indexedClipStore())
 const sleep = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms))
 
-/** Enter sends, Shift Enter adds a line; while a turn runs the send button stops it. */
+/** Enter sends, Shift Enter adds a line (or Enter adds one and ⌘/Ctrl Enter sends, Settings › Enter sends); while a turn runs the send button stops it. */
 export function Composer({
   placeholder,
   running,
@@ -140,6 +143,7 @@ export function Composer({
   address,
   commands,
   onModel,
+  yolo,
   context,
   onContext,
   promptCache,
@@ -150,6 +154,7 @@ export function Composer({
   slashNote
 }: Props) {
   const [text, setText] = useState('')
+  const enterSends = useEnterSends()
   const [attachments, setAttachments] = useState<StagedAttachment[]>([])
   /** The staged file its chip opened in the viewer, to check before it's sent (desktop#611); it closes once the file leaves the composer. */
   const [viewingId, setViewingId] = useState<string | null>(null)
@@ -689,7 +694,7 @@ export function Composer({
         return
       }
     }
-    if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
+    if (enterSendsNow(event.nativeEvent, enterSends, onMac())) {
       event.preventDefault()
       // Return ends a dictation running, and its words land in the draft rather than going.
       if (recorder.recording) void dictate()
@@ -741,7 +746,7 @@ export function Composer({
           ))}
         </div>
       ) : null}
-      <div className={`composer${dragging ? ' dropping' : ''}`}>
+      <div className={`composer${dragging ? ' dropping' : ''}${yolo ? ' yolo' : ''}`}>
         {dragging ? (
           <div className="drop-hint">
             <Icon name="paperclip" />
@@ -925,6 +930,18 @@ export function Composer({
           onPaste={onPaste}
         />
         <div className="composer-row">
+          {yolo ? (
+            <span className="yolo-band">
+              <span className="yolo-pill" title={t('Tool actions in this chat run without asking.')}>
+                {t('YOLO')}
+              </span>
+              {yolo.onTurnOff ? (
+                <button className="link" disabled={disabled} onClick={yolo.onTurnOff}>
+                  {t('Turn off')}
+                </button>
+              ) : null}
+            </span>
+          ) : null}
           {canAttach ? (
             <>
               <button className="attach" aria-label={t('Attach')} title={t('Attach')} disabled={disabled} onClick={() => picker.current?.click()}>
@@ -1052,13 +1069,13 @@ export function Composer({
               {folderName(cwd)}
             </span>
           ) : null}
-          <span className="hint">{running ? t('Esc stops') : t('Enter sends · Shift Enter new line')}</span>
+          <span className="hint">{running ? t('Esc stops') : enterSends ? t('Enter sends · Shift Enter new line') : onMac() ? t('⌘ Enter sends · Enter new line') : t('Ctrl Enter sends · Enter new line')}</span>
           {running && !hasContent && !dictating ? (
             <button className="send stop" aria-label={t('Stop')} title={t('Stop')} data-tip-keys={stopKeys(onMac()).join(' ')} onClick={onStop}>
               <Icon name="stop" />
             </button>
           ) : (
-            <button className="send" aria-label={t('Send')} title={t('Send')} data-tip-keys={sendKeys(onMac()).join(' ')} disabled={!canSend} onClick={send}>
+            <button className="send" aria-label={t('Send')} title={t('Send')} data-tip-keys={sendKeys(onMac(), enterSends).join(' ')} disabled={!canSend} onClick={send}>
               <Icon name="send" style={{ strokeWidth: 2.2 }} />
             </button>
           )}
