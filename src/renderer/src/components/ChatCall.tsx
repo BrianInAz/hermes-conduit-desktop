@@ -12,8 +12,11 @@ import { archiveClassicChat, tagVoiceSession } from '../state/voiceList'
 import { useCallPresence } from '../state/rings'
 import { lastReplyOf } from '../state/transcriptReads'
 import { SEND_REFUSED } from '../state/slash'
-import { useTranscriptValue, type TranscriptStore } from '../state/transcriptStore'
-import type { TranscriptItem } from '../state/transcript'
+import { TranscriptStore, useTranscriptValue } from '../state/transcriptStore'
+import { emptyTranscript, type TranscriptItem } from '../state/transcript'
+import type { ContextWindow } from '../state/context'
+import { callWantsSideChat, homeLines, sideChatContextBlock, sideChatWords } from '../state/callSideChat'
+import { CallChatBridge, type CallChatData } from './CallChatBridge'
 import type { StagedAttachment } from '../state/attachments'
 import type { HeaderCall } from './ChatHeader'
 import { VoiceModeCapsule } from './VoiceModeCapsule'
@@ -26,6 +29,15 @@ import { LocalLiveCall } from './LocalLiveCall'
 import { VoiceCall } from './VoiceCall'
 
 const NO_ITEMS: TranscriptItem[] = []
+/** A side chat's transcript before its bridge draws. */
+const EMPTY_SIDE_STORE = new TranscriptStore(emptyTranscript)
+/** How long a side chat call's request waits for the side chat's bridge to draw. */
+const SIDE_BRIDGE_WAIT_MS = 3000
+
+const turnsOf = (items: TranscriptItem[]) =>
+  items.flatMap((item): { role: 'user' | 'assistant'; text: string }[] =>
+    item.kind === 'user' || item.kind === 'assistant' ? [{ role: item.kind, text: item.text }] : []
+  )
 
 export interface ChatCallOptions {
   /** The chat's profile and stored id (null for a new chat, which a call's first message makes). */
@@ -42,11 +54,20 @@ export interface ChatCallOptions {
   onCorrected: (text: string, redirected?: boolean) => void
   /** A notice for the person: the main window's dialog, or a chat page's notice line. */
   tell: (message: string) => void
+  /** How full the chat's context is, when it's the chat on screen: a long chat's call runs in a side chat. */
+  context?: ContextWindow | null
+  /** The dashboard the chat is on and its session rules, for a long chat's side chat. */
+  host: string
+  sessionAuthority: boolean
+  /** The chat's title, which the side chat's first request names. */
+  title?: string
 }
 
 /** What the call's screen reads that the chat makes later in its render: its open requests and its send. */
 export interface ChatCallView {
   requests: PendingRequest[]
+  /** Every chat's open requests: a side chat call's come from its side chat. */
+  everyRequest?: PendingRequest[]
   /** The chat's send: a call's words go as the user's, spoken, taking the chat over. */
   onSend: (text: string, attachments: StagedAttachment[], options: { takeOver?: boolean; spoken?: boolean }) => Promise<boolean | string | void>
 }
@@ -82,7 +103,7 @@ export interface ChatCallState {
  * words and replies stay in that chat.
  */
 export function useChatCall(options: ChatCallOptions): ChatCallState {
-  const { profile, chatId, liveId, connected, store, running, turnsDone, onStop, onCorrected, tell } = options
+  const { profile, chatId, liveId, connected, store, running, turnsDone, onStop, onCorrected, tell, context, host, sessionAuthority, title } = options
   // The chat's send and requests as its last render drew the call (view below).
   const late = useRef<ChatCallView | null>(null)
   const [calling, setCalling] = useState(false)
@@ -101,13 +122,59 @@ export function useChatCall(options: ChatCallOptions): ChatCallState {
     setRingId(null)
   }, [calling])
   // The mode is set with the call, never a render later: a Classic call drawn first would open the microphone.
+  // A long chat's call runs its requests in a side chat, the chat staying its home (notifier issue 1247): asked
+  // as the call starts, and its requests wait for the answer. A call from Hermes, a resumed call, Classic and a
+  // new chat stay in the chat.
+  const [side, setSide] = useState<object | null>(null)
+  // Whether a side chat is still being decided: the call's requests have no chat to watch until it is.
+  const [deciding, setDeciding] = useState(false)
+  const [sideId, setSideId] = useState<string | null>(null)
+  const [sideData, setSideData] = useState<CallChatData | null>(null)
+  const sideDataRef = useRef<CallChatData | null>(null)
+  sideDataRef.current = sideData
+  const [sideTurnsDone, setSideTurnsDone] = useState(0)
+  const sideWasRunning = useRef(false)
+  const sideDecision = useRef<{ token: object; decided: Promise<boolean> } | null>(null)
+  // The home's latest turns, for the side chat's first request; emptied once sent.
+  const sideContext = useRef('')
+  const sideTitle = useRef('')
+  const decideSideChat = (mode: VoiceMode, ring?: string | null, resumed = false) => {
+    sideDecision.current = null
+    setSide(null)
+    setDeciding(false)
+    setSideId(null)
+    setSideData(null)
+    setSideTurnsDone(0)
+    sideWasRunning.current = false
+    sideContext.current = ''
+    if (!isLive(mode) || ring || resumed || !chatId) return
+    const token = {}
+    const home = chatId
+    const homeTitle = title
+    sideContext.current = homeLines(turnsOf(store.get().items))
+    sideTitle.current = homeTitle ?? ''
+    const decided = callWantsSideChat(profile, home, context).then(on => {
+      if (sideDecision.current?.token !== token) return false
+      if (on) setSide(token)
+      setDeciding(false)
+      return on
+    })
+    sideDecision.current = { token, decided }
+    setDeciding(true)
+  }
   const start = (ring?: string) => {
-    setCallMode(voiceMode())
+    const mode = voiceMode()
+    setCallMode(mode)
     setRingId(ring || null)
+    decideSideChat(mode, ring)
     setCalling(true)
   }
   const toggle = () => {
-    if (!calling) setCallMode(voiceMode())
+    if (!calling) {
+      const mode = voiceMode()
+      setCallMode(mode)
+      decideSideChat(mode)
+    }
     setResume(null)
     setRingId(null)
     setCalling(!calling)
@@ -115,15 +182,55 @@ export function useChatCall(options: ChatCallOptions): ChatCallState {
   const resumeCall = (callId: string, call: CallTranscript) => {
     setResume({ callId, turns: call.turns, from: call.count })
     setCallMode(voiceMode())
+    decideSideChat('classic', null, true)
     setCalling(true)
+  }
+  useEffect(() => {
+    if (calling) return
+    sideDecision.current = null
+    setSide(null)
+    setDeciding(false)
+    setSideId(null)
+    setSideData(null)
+  }, [calling])
+  // The side chat's finished turns: the next one after a send is its reply.
+  const sideRunning = sideData?.running ?? false
+  useEffect(() => {
+    if (sideWasRunning.current && !sideRunning) setSideTurnsDone(n => n + 1)
+    sideWasRunning.current = sideRunning
+  }, [sideRunning])
+  /** Sends a call's request into its side chat, the home's latest turns with the first; null when the call has none. */
+  const sayToSideChat = async (words: string, attachments: StagedAttachment[]): Promise<Awaited<ReturnType<CallChatData['send']>> | null> => {
+    const decision = sideDecision.current
+    if (!decision || !(await decision.decided) || sideDecision.current !== decision) return null
+    let data = sideDataRef.current
+    for (let waited = 0; !data && waited < SIDE_BRIDGE_WAIT_MS && sideDecision.current === decision; waited += 50) {
+      await new Promise(resolve => setTimeout(resolve, 50))
+      data = sideDataRef.current
+    }
+    if (!data) return false
+    const first = sideContext.current
+    sideContext.current = ''
+    const sent = await data.send(sideChatWords(words) + sideChatContextBlock(first, sideTitle.current), attachments, { takeOver: true, spoken: true }).catch(() => false as const)
+    if (sent === false && first) sideContext.current = first
+    if (typeof sent === 'string' && sideDecision.current === decision) {
+      setSideId(sent)
+      // One of the call's jobs, filed under the chat it started from, as the phone files it.
+      void tagVoiceSession(profile, sent, 'job', chatId).catch(() => undefined)
+    }
+    return sent
   }
   // A call's mode menu, or the picker beside the call button during a call: Voice settings keep the
   // mode picked, and the call ends and starts again in it, in the same chat. Its own mode leaves it be.
   const switchMode = (mode: VoiceMode) => {
     setVoiceMode(mode)
     if (!calling || mode === callMode) return
+    const resumed = resume !== null
     setResume(null)
     setCallMode(mode)
+    // Classic stays in the chat; another live mode asks afresh, with a side chat of its own (a ring's or a
+    // resumed call's stays in the chat as it started).
+    decideSideChat(mode, ringId, resumed)
   }
   const modeMenu = <VoiceModeCapsule mode={callMode} onPick={switchMode} />
   // The mode the next call takes, picked beside the call button or in Settings > Voice.
@@ -202,12 +309,15 @@ export function useChatCall(options: ChatCallOptions): ChatCallState {
       waitingPicture.current = picture
       setCallPicture(picture)
     }
-    const send = late.current?.onSend
-    if (!send) {
+    const attachments = picture ? [picture.attachment] : []
+    // A long chat's call sends into its side chat; any other into the chat.
+    const toSide = await sayToSideChat(words, attachments)
+    const send = toSide === null ? late.current?.onSend : undefined
+    if (toSide === null && !send) {
       restorePicture()
       return false
     }
-    const sent = await send(words, picture ? [picture.attachment] : [], { takeOver: true, spoken: true }).catch(() => false as const)
+    const sent = toSide ?? (await send?.(words, attachments, { takeOver: true, spoken: true }).catch(() => false as const)) ?? false
     // A refusal already told the person what happened: no second dialog, and the picture is put back.
     if (sent === SEND_REFUSED) {
       restorePicture()
@@ -216,7 +326,7 @@ export function useChatCall(options: ChatCallOptions): ChatCallState {
     // A new chat the call made names itself in the answer: remember that id, not whatever
     // chat the user opened next (issue 550).
     // The send can resolve after this call ended: only its own generation may write the id.
-    if (typeof sent === 'string' && callSent.current === fromCall) {
+    if (toSide === null && typeof sent === 'string' && callSent.current === fromCall) {
       sentCreated.current = sent
       setCreatedByCall(sent)
     }
@@ -285,7 +395,12 @@ export function useChatCall(options: ChatCallOptions): ChatCallState {
 
   // A call's transcript and last reply: a call draws them as they stream, so only a call reads them every frame.
   const items = useTranscriptValue(store, state => (calling ? state.items : null)) ?? NO_ITEMS
-  const lastReply = useTranscriptValue(store, state => (calling ? lastReplyOf(state.items) : null))
+  const homeReply = useTranscriptValue(store, state => (calling ? lastReplyOf(state.items) : null))
+  // A side chat call hears its replies from the side chat, and starts knowing its home.
+  const sideStore = sideData?.store ?? EMPTY_SIDE_STORE
+  const sideItems = useTranscriptValue(sideStore, state => (calling && side ? state.items : null)) ?? NO_ITEMS
+  const sideReply = useTranscriptValue(sideStore, state => (calling && side ? lastReplyOf(state.items) : null))
+  const lastReply = side ? sideReply : homeReply
 
   // What a live call left unsent at hang-up goes once the chat is free (hermes-conduit issue 3185).
   const [left, setLeft] = useState<AfterCall | null>(null)
@@ -320,26 +435,46 @@ export function useChatCall(options: ChatCallOptions): ChatCallState {
   const end = () => setCalling(false)
   const view = (drawn: ChatCallView): ReactNode => {
     late.current = drawn
-    const requests = drawn.requests
+    // A side chat call's approvals and questions come from its side chat too.
+    const sideLive = side ? sideData?.liveId : null
+    const requests = sideLive ? [...drawn.requests, ...(drawn.everyRequest ?? []).filter(r => r.sessionId === sideLive)] : drawn.requests
     const live = {
       modeMenu,
       pictureControls,
       pictureNote,
       profile,
       chatId,
-      items,
+      items: side ? sideItems : items,
+      seed: side ? items : undefined,
+      sideChatId: side ? sideId : null,
+      requestChatId: side ? sideId : deciding ? null : chatId,
       onSay: callSay,
-      running,
-      turnsDone,
+      running: side ? sideRunning : running,
+      turnsDone: side ? sideTurnsDone : turnsDone,
       lastReply,
       onEnd: end,
       onLeft: callLeft,
-      onClassic: () => setCallMode('classic'),
+      onClassic: () => {
+        setCallMode('classic')
+        decideSideChat('classic')
+      },
       requests,
       resume: resume ?? undefined,
       ringId
     }
-    return asksConsent && isLive(callMode) ? (
+    // The side chat, kept live while the call runs: its session, transcript and send (CallChatBridge).
+    const sideBridge =
+      calling && side ? (
+        <CallChatBridge
+          target={{ id: sideId, profile }}
+          host={host}
+          sessionAuthority={sessionAuthority}
+          connected={connected}
+          onData={setSideData}
+          onCreated={setSideId}
+        />
+      ) : null
+    const screen = asksConsent && isLive(callMode) ? (
       <ProviderConsentSheet mode={callMode} onAllow={() => setConsentGiven(n => n + 1)} onCancel={end} />
     ) : calling && callMode === 'gpt' ? (
       <GptLiveCall key={callMode} {...live} />
@@ -348,7 +483,12 @@ export function useChatCall(options: ChatCallOptions): ChatCallState {
     ) : calling && callMode === 'grok' ? (
       <GrokLiveCall key={callMode} {...live} />
     ) : calling && callMode === 'local' ? (
-      <LocalLiveCall key={callMode} {...live} liveId={liveId} onCorrected={onCorrected} />
+      <LocalLiveCall
+        key={callMode}
+        {...live}
+        liveId={side ? sideData?.liveId ?? null : liveId}
+        onCorrected={side ? sideData?.noteCorrection ?? (() => undefined) : onCorrected}
+      />
     ) : calling ? (
       <VoiceCall
         key={callMode}
@@ -363,6 +503,14 @@ export function useChatCall(options: ChatCallOptions): ChatCallState {
         onEnd={end}
       />
     ) : null
+    return sideBridge ? (
+      <>
+        {sideBridge}
+        {screen}
+      </>
+    ) : (
+      screen
+    )
   }
 
   return {

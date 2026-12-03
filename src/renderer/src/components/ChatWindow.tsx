@@ -383,7 +383,11 @@ function WindowChat({ request, status }: { request: ChatWindowRequest; status: C
     turnsDone,
     onStop: () => void stop(),
     onCorrected: noteCorrection,
-    tell: message => notice(message, 'error')
+    tell: message => notice(message, 'error'),
+    context: chat.context,
+    host,
+    sessionAuthority: status.sessionAuthority === true,
+    title
   })
   // Calls run docked, and in the Live call shortcut's small window (Eric, 2026-11-27); any other chat window leaves
   // them to the main window.
@@ -820,7 +824,7 @@ function WindowChat({ request, status }: { request: ChatWindowRequest; status: C
             setYolo={setYolo}
           />
         ) : null}
-        {calls ? chatCall.view({ requests: openRequests, onSend }) : null}
+        {calls ? chatCall.view({ requests: openRequests, everyRequest: requests, onSend }) : null}
         <ControlDock liveId={chat.liveId} profile={profile} connected={connected} pulse={turnsDone + outputs} />
         <BackgroundWorkDock
           agents={delegates.agents}

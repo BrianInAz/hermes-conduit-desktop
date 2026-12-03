@@ -1,7 +1,7 @@
 import { micStep, startCallTrace, type CallTrace } from '../state/callTrace'
 import { CallLines } from './CallLines'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { CALL_ME_WHEN_DONE, CallBacks, callbackScope, chatWork, jobWork, type CallWork } from '../state/callbacks'
+import { CALL_ME_WHEN_DONE, CallBacks, callbackScope, chatWork, jobWork, withSession, type CallWork } from '../state/callbacks'
 import { language, t } from '@shared/i18n'
 import { gateway } from '../gateway'
 import { stopReading } from '../state/readAloud'
@@ -88,6 +88,12 @@ interface Props {
   chatId?: string | null
   /** The chat's turns so far, which the call starts knowing. */
   items: TranscriptItem[]
+  /** The home chat's turns, which a side chat call starts knowing instead of its own (callSideChat.ts). */
+  seed?: TranscriptItem[]
+  /** The side chat a long chat's call runs its requests in, once it has one: the host recaps the call to its chat. */
+  sideChatId?: string | null
+  /** The chat the call's requests run in: its side chat once that is made (null before), else the chat. */
+  requestChatId?: string | null
   /** Sends a request as the chat's next message. */
   onSay: (text: string) => void
   /** A reply is running in the chat. */
@@ -159,6 +165,9 @@ export function GeminiLiveCall({
   profile,
   chatId,
   items,
+  seed,
+  sideChatId,
+  requestChatId = chatId,
   onSay,
   running,
   turnsDone,
@@ -193,7 +202,10 @@ export function GeminiLiveCall({
   // "Call me when it's done": the call's jobs and its request in the chat, as they run.
   const callbacks = useRef<CallBacks | null>(null)
   const chatRequest = useRef<CallWork | null>(null)
-  const syncWork = () => callbacks.current?.sync([...(jobs.current?.jobs ?? []).map(jobWork), ...(chatRequest.current ? [chatRequest.current] : [])])
+  const syncWork = () => {
+    chatRequest.current = withSession(chatRequest.current, live.current.requestChatId)
+    callbacks.current?.sync([...(jobs.current?.jobs ?? []).map(jobWork), ...(chatRequest.current ? [chatRequest.current] : [])])
+  }
   // The call's background jobs: a settled one is told at the next quiet moment.
   useEffect(() => {
     const asked = new CallBacks(profile, note => {
@@ -265,8 +277,10 @@ export function GeminiLiveCall({
   // A held request's send_request is answered under its own name.
   const callNames = useRef(new Map<string, string>())
   // The latest props, for the socket's handlers.
-  const live = useRef({ running, turnsDone, lastReply, onSay, chatId, requests })
-  live.current = { running, turnsDone, lastReply, onSay, chatId, requests }
+  const live = useRef({ running, turnsDone, lastReply, onSay, chatId, sideChatId, requestChatId, requests })
+  live.current = { running, turnsDone, lastReply, onSay, chatId, sideChatId, requestChatId, requests }
+  // A side chat's first request makes its session: its watch, if the call asked for one, starts then.
+  useEffect(() => void syncWork(), [requestChatId])
   // Requests the model was told about, so each is told once.
   const told = useRef(new Set<string>())
   // The call's finished turns, kept with the chat when it ends.
@@ -278,7 +292,7 @@ export function GeminiLiveCall({
   const save = () => {
     if (saved.current) return
     saved.current = true
-    void saveCall(profile, callId.current, qwen ? 'qwen-live' : 'gemini-live', record.current, live.current.chatId, resumed.current?.from ?? 0, ringId)
+    void saveCall(profile, callId.current, qwen ? 'qwen-live' : 'gemini-live', record.current, live.current.chatId, resumed.current?.from ?? 0, ringId, live.current.sideChatId)
   }
 
   const send = (message: Record<string, unknown>) => {
@@ -389,7 +403,7 @@ export function GeminiLiveCall({
     if (!next) return
     active.current = { from: live.current.turnsDone, at: Date.now(), started: false, call: next.call }
     live.current.onSay(next.request)
-    chatRequest.current = chatWork(live.current.chatId, next.request, active.current.at)
+    chatRequest.current = chatWork(live.current.requestChatId, next.request, active.current.at)
     syncWork()
   }
 
@@ -825,7 +839,7 @@ export function GeminiLiveCall({
         const input = new AudioContext({ sampleRate: INPUT_RATE })
         capture.current = input
         speaker.current = new AudioContext({ sampleRate: OUTPUT_RATE })
-        const turns = items.flatMap((item): { role: 'user' | 'assistant'; text: string }[] =>
+        const turns = (seed ?? items).flatMap((item): { role: 'user' | 'assistant'; text: string }[] =>
           item.kind === 'user' || item.kind === 'assistant' ? [{ role: item.kind, text: item.text }] : []
         )
         // The persona and memory only when switched on; a host without them starts the call without.
