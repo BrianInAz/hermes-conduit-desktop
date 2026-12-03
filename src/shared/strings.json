@@ -52449,7 +52449,7 @@
     "ko": "봇 디렉터리",
     "pl": "Katalog botów",
     "pt-BR": "Diretório de bots",
-    "ru": "Каталог ботов",
+    "ru": "Справочник ботов",
     "tr": "Bot dizini",
     "zh-Hans": "机器人目录",
     "zh-Hant": "機器人目錄"
@@ -52479,7 +52479,7 @@
     "ko": "봇 디렉터리를 읽지 못했습니다.",
     "pl": "Nie udało się odczytać katalogu botów.",
     "pt-BR": "Não foi possível ler o diretório de bots.",
-    "ru": "Не удалось прочитать каталог ботов.",
+    "ru": "Не удалось прочитать справочник ботов.",
     "tr": "Bot dizini okunamadı.",
     "zh-Hans": "无法读取机器人目录。",
     "zh-Hant": "無法讀取機器人目錄。"
@@ -52509,7 +52509,7 @@
     "ko": "봇들은 가지고 있거나 관리하거나 가져올 수 있는 것을 등록해, 다른 봇들이 누구에게 요청할지 알게 합니다. 디렉터리에는 제목, 짧은 설명, 위치만 있고 내용은 없으며, 항목을 찾아도 봇이 얻는 것은 없습니다. 가진 봇에게 요청해야 합니다. 봇은 자기 항목을 더 비공개로 만들 수 있고, 공개 범위를 넓히는 것은 나만 할 수 있습니다(여기 또는 봇의 보유 목록에서).",
     "pl": "Twoje boty rejestrują to, co mają, aktualizują lub mogą zdobyć, żeby inne wiedziały, kogo zapytać. Katalog zawiera tytuły, krótkie opisy i miejsca, nigdy zawartość, a znalezienie wpisu nic botowi nie daje: nadal musi poprosić bota, który to ma. Bot może uczynić swój wpis bardziej prywatnym; otworzyć go możesz tylko Ty, tutaj lub w tym, co posiada bot.",
     "pt-BR": "Seus bots registram o que têm, mantêm ou podem conseguir, para que os outros saibam a quem pedir. O diretório guarda títulos, descrições curtas e locais, nunca o conteúdo, e encontrar uma entrada não dá nada a um bot: ele ainda precisa pedir ao bot que tem. Um bot pode deixar uma entrada sua mais privada; só você pode abri-la, aqui ou no que um bot possui.",
-    "ru": "Ваши боты регистрируют то, что у них есть, что они поддерживают или могут достать, чтобы другие знали, к кому обращаться. В каталоге только названия, краткие описания и места, никогда не содержимое, а найденная запись ничего боту не даёт: ему всё равно нужно попросить бота, у которого это есть. Бот может сделать свою запись более закрытой; открыть её можете только вы, здесь или в том, что хранит бот.",
+    "ru": "Боты записывают сюда, что у них есть, чтобы другие знали, к кому обратиться. Сам документ или доступ в справочнике не хранится: чтобы его получить, нужно попросить бота-владельца. Кто видит записи, вы задаёте для каждой категории. Бот может скрыть свою запись от части ботов, но показать её остальным можете только вы.",
     "tr": "Botların sahip oldukları, güncel tuttukları ya da edinebildikleri şeyleri kaydeder; böylece diğerleri kime soracağını bilir. Dizinde yalnızca başlıklar, kısa açıklamalar ve konumlar bulunur, asla içerik değil; bir kaydı bulmak bota hiçbir şey vermez: yine de ona sahip olan bota sorması gerekir. Bir bot kendi kaydını daha özel yapabilir; açabilen yalnızca sensin, burada ya da bir botun sahip olduklarında.",
     "zh-Hans": "你的机器人会登记它们拥有、维护或可获取的内容，让其他机器人知道该找谁。目录只存标题、简短说明和位置，从不存内容；找到条目不会让机器人得到任何东西，它仍需向拥有者请求。机器人可以让自己的条目更私密；只有你能放宽，在这里或在机器人的持有列表中。",
     "zh-Hant": "你的機器人會登記它們擁有、維護或可取得的內容，讓其他機器人知道該找誰。目錄只存標題、簡短說明和位置，從不存內容；找到條目不會讓機器人得到任何東西，它仍需向擁有者請求。機器人可以讓自己的條目更私密；只有你能放寬，在這裡或在機器人的持有清單中。"
@@ -52554,7 +52554,7 @@
     "ko": "찾을 수 있는 대상을 변경하지 못했습니다. 다시 시도하세요.",
     "pl": "Nie udało się zmienić, kto może to znaleźć. Spróbuj ponownie.",
     "pt-BR": "Não foi possível mudar quem pode encontrar. Tente de novo.",
-    "ru": "Не удалось изменить, кто может это найти. Попробуйте ещё раз.",
+    "ru": "Не удалось изменить, кто видит запись. Попробуйте ещё раз.",
     "tr": "Kimin bulabileceği değiştirilemedi. Tekrar dene.",
     "zh-Hans": "无法更改谁能找到它。请重试。",
     "zh-Hant": "無法變更誰能找到它。請再試一次。"
@@ -52569,7 +52569,7 @@
     "ko": "디렉터리에서 삭제할까요?",
     "pl": "Usunąć z katalogu?",
     "pt-BR": "Remover do diretório?",
-    "ru": "Удалить из каталога?",
+    "ru": "Удалить из справочника?",
     "tr": "Dizinden kaldırılsın mı?",
     "zh-Hans": "要从目录中移除吗？",
     "zh-Hant": "要從目錄中移除嗎？"
@@ -52584,7 +52584,7 @@
     "ko": "다른 봇들이 “{title}” 항목을 더 이상 찾지 못합니다. {bot}은(는) 그대로 가지고 있으며 다시 등록할 수 있습니다.",
     "pl": "Twoje inne boty przestaną znajdować „{title}”. {bot} nadal to ma; może to zarejestrować ponownie.",
     "pt-BR": "Seus outros bots deixam de encontrar “{title}”. {bot} continua com ele; pode registrá-lo de novo.",
-    "ru": "Другие ваши боты перестанут находить «{title}». {bot} сохранит это и сможет зарегистрировать снова.",
+    "ru": "Другие боты перестанут видеть «{title}» в справочнике. Сам файл останется у бота {bot}, он сможет добавить запись снова.",
     "tr": "Diğer botların artık “{title}” kaydını bulamaz. {bot} onu saklamaya devam eder; yeniden kaydedebilir.",
     "zh-Hans": "你的其他机器人将找不到“{title}”。{bot} 仍保留它，可以再次登记。",
     "zh-Hant": "你的其他機器人將找不到「{title}」。{bot} 仍保留它，可以再次登記。"
@@ -52614,7 +52614,7 @@
     "ko": "보유",
     "pl": "Posiada",
     "pt-BR": "Possui",
-    "ru": "Хранит",
+    "ru": "Справочник",
     "tr": "Sahip oldukları",
     "zh-Hans": "持有",
     "zh-Hant": "持有"
@@ -52629,7 +52629,7 @@
     "ko": "{bot}이(가) 봇 디렉터리에 등록한, 가지고 있거나 관리하거나 가져올 수 있는 것입니다. 다른 봇들이 누구에게 요청할지 알 수 있습니다. 제목, 짧은 설명, 위치만 있고 내용은 없습니다.",
     "pl": "To, co {bot} zgłosił w katalogu botów, że ma, aktualizuje lub może zdobyć, żeby Twoje inne boty wiedziały, kogo zapytać. Tylko tytuły, krótkie opisy i miejsca, nigdy zawartość.",
     "pt-BR": "O que {bot} informou ao diretório de bots que tem, mantém ou pode conseguir, para que seus outros bots saibam pedir a ele. Só títulos, descrições curtas e locais, nunca o conteúdo.",
-    "ru": "То, что {bot} указал в каталоге ботов как имеющееся у него, поддерживаемое или доступное, чтобы другие ваши боты знали, к кому обращаться. Только названия, краткие описания и места, никогда не содержимое.",
+    "ru": "Здесь то, что {bot} записал в справочник, чтобы другие боты знали, к кому обратиться. Только названия и короткие описания, сами файлы и данные остаются у бота.",
     "tr": "{bot} adlı botun bot dizinine bildirdiği, sahip olduğu, güncel tuttuğu ya da edinebildiği şeyler; böylece diğer botların ona sorması gerektiğini bilir. Yalnızca başlıklar, kısa açıklamalar ve konumlar, asla içerik değil.",
     "zh-Hans": "{bot} 在机器人目录中登记的、它拥有、维护或可获取的内容，让你的其他机器人知道该找它。只有标题、简短说明和位置，从不包含内容。",
     "zh-Hant": "{bot} 在機器人目錄中登記的、它擁有、維護或可取得的內容，讓你的其他機器人知道該找它。只有標題、簡短說明和位置，從不包含內容。"
@@ -52644,7 +52644,7 @@
     "ko": "아직 등록된 항목이 없습니다. 다른 봇에게 필요할 수 있는 것을 가지고 있으면 {bot}이(가) 등록합니다.",
     "pl": "Nic jeszcze nie zarejestrowano. {bot} dodaje to, co ma, gdy innemu botowi może się to przydać.",
     "pt-BR": "Nada registrado ainda. {bot} adiciona o que tem quando outro bot pode precisar.",
-    "ru": "Пока ничего не зарегистрировано. {bot} добавляет то, что у него есть, когда это может понадобиться другому боту.",
+    "ru": "Записей пока нет. {bot} сам добавит сюда то, что может пригодиться другим ботам.",
     "tr": "Henüz kayıtlı bir şey yok. {bot}, başka bir botun ihtiyaç duyabileceği şeyleri ekler.",
     "zh-Hans": "还没有登记任何内容。当其他机器人可能需要时，{bot} 会登记它持有的内容。",
     "zh-Hant": "還沒有登記任何內容。當其他機器人可能需要時，{bot} 會登記它持有的內容。"
@@ -52734,7 +52734,7 @@
     "ko": "{when} 파일 있음",
     "pl": "Plik był {when}",
     "pt-BR": "Arquivo presente {when}",
-    "ru": "Файл был на месте {when}",
+    "ru": "Файл найден {when}",
     "tr": "{when} dosya vardı",
     "zh-Hans": "{when}文件存在",
     "zh-Hant": "{when}檔案存在"
@@ -52749,7 +52749,7 @@
     "ko": "{when} 파일 없음",
     "pl": "Brak pliku {when}",
     "pt-BR": "Arquivo ausente {when}",
-    "ru": "Файла не было {when}",
+    "ru": "Файл не найден {when}",
     "tr": "{when} dosya yoktu",
     "zh-Hans": "{when}文件缺失",
     "zh-Hant": "{when}檔案遺失"
@@ -52764,7 +52764,7 @@
     "ko": "찾을 수 있음",
     "pl": "Znajdą",
     "pt-BR": "Podem encontrar",
-    "ru": "Находят",
+    "ru": "Видят",
     "tr": "Bulabilenler",
     "zh-Hans": "可被找到",
     "zh-Hant": "可被找到"
@@ -52779,7 +52779,7 @@
     "ko": "카테고리 설정 따름",
     "pl": "Jak jego kategoria",
     "pt-BR": "Como a categoria",
-    "ru": "Как у категории",
+    "ru": "По правилу категории",
     "tr": "Kategorisi gibi",
     "zh-Hans": "跟随类别设置",
     "zh-Hant": "跟隨類別設定"
@@ -52794,7 +52794,7 @@
     "ko": "이 봇들은 디렉터리에서 찾을 수 있습니다. 찾았다고 내용이 주어지지는 않으며, 여전히 요청해야 합니다.",
     "pl": "Te boty mogą to znaleźć w katalogu. Znalezienie nie daje im zawartości: nadal muszą poprosić.",
     "pt-BR": "Esses bots podem encontrar no diretório. Encontrar não dá a eles o conteúdo: eles ainda precisam pedir.",
-    "ru": "Эти боты могут найти это в каталоге. Найти — не значит получить содержимое: им всё равно нужно попросить.",
+    "ru": "Эти боты увидят запись в справочнике. Содержимое они так не получат — его нужно попросить.",
     "tr": "Bu botlar onu dizinde bulabilir. Bulmak içeriği vermez: yine de istemeleri gerekir.",
     "zh-Hans": "这些机器人可以在目录中找到它。找到并不会得到内容：它们仍需请求。",
     "zh-Hant": "這些機器人可以在目錄中找到它。找到並不會得到內容：它們仍需請求。"
@@ -52854,7 +52854,7 @@
     "ko": "내 봇",
     "pl": "Moje boty",
     "pt-BR": "Meus bots",
-    "ru": "Мои боты",
+    "ru": "Все боты",
     "tr": "Botlarım",
     "zh-Hans": "我的机器人",
     "zh-Hant": "我的機器人"
@@ -52869,7 +52869,7 @@
     "ko": "등록한 봇과 나만.",
     "pl": "Tylko bot, który to zarejestrował, i Ty.",
     "pt-BR": "Só o bot que registrou, e você.",
-    "ru": "Только бот, который это зарегистрировал, и вы.",
+    "ru": "Только бот, создавший запись, и вы.",
     "tr": "Yalnızca onu kaydeden bot ve sen.",
     "zh-Hans": "只有登记它的机器人和你。",
     "zh-Hant": "只有登記它的機器人和你。"
@@ -52899,7 +52899,7 @@
     "ko": "이 Hermes의 모든 봇.",
     "pl": "Wszystkie Twoje boty na tym Hermesie.",
     "pt-BR": "Todos os seus bots neste Hermes.",
-    "ru": "Все ваши боты на этом Hermes.",
+    "ru": "Все ваши боты в этом Hermes.",
     "tr": "Bu Hermes'teki tüm botların.",
     "zh-Hans": "此 Hermes 上的所有机器人。",
     "zh-Hant": "此 Hermes 上的所有機器人。"
@@ -52929,7 +52929,7 @@
     "ko": "신분증",
     "pl": "Dokumenty tożsamości",
     "pt-BR": "Documentos de identidade",
-    "ru": "Документы, удостоверяющие личность",
+    "ru": "Удостоверения личности",
     "tr": "Kimlik belgeleri",
     "zh-Hans": "身份证件",
     "zh-Hant": "身分證件"
