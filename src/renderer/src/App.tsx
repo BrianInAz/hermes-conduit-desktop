@@ -1337,6 +1337,8 @@ function Shell({
   // A bot's chat (its Bot Chat, one not resolved yet, or a workstream's) offers its work once the host answers with some.
   const workHere = !!openBotChat || !!workItem || selected.botChat === true
   const showWork = workOpen && workHere && (!!work.snapshot || !!work.error)
+  // A workstream open in the panel's place stays through a read that empties the list, and the list stays behind it (issue 3771).
+  const workPanelUp = showWork || (workOpen && workHere && !!workBeside)
   // A reply's links to its work and to other chats (workLinks): a card or a link opens the chat here, as on the phone.
   const workSnapshot = work.snapshot
   const listRows = list.rows
@@ -3728,7 +3730,7 @@ function Shell({
               <ColumnDivider label={t('Workbench width')} bounds={BENCH_COLUMN} sign={-1} width={benchWidth} onLive={setBenchLive} onCommit={commitBench} />
             ) : dockedChat ? null : browserShown ? (
               <ColumnDivider label={t('Browser width')} bounds={BROWSER_COLUMN} sign={-1} width={browserWidth} onLive={setBrowserLive} onCommit={commitBrowser} />
-            ) : (artifactsOpen && selected.id) || showWork || (filesOpen && chat.cwd) || (beside && besideFits) ? (
+            ) : (artifactsOpen && selected.id) || workPanelUp || (filesOpen && chat.cwd) || (beside && besideFits) ? (
               <ColumnDivider label={t('Side panel width')} bounds={PANEL_COLUMN} sign={-1} width={panelWidth} onLive={setPanelLive} onCommit={commitPanel} />
             ) : null}
             {/* The Workbench and the side panels slide in and out (PanelMotion.tsx). */}
@@ -3762,47 +3764,54 @@ function Shell({
                 onClose={() => setArtifactsOpen(false)}
                 tabs={panelTabBar}
               />
-            ) : showWork && workBeside ? (
-              <BesideChatPane
-                key={`work:${workBeside.id}`}
-                chat={workBeside}
-                host={status.url ?? ''}
-                sessionAuthority={status.sessionAuthority === true}
-                connected={connected}
-                author={workBot?.title ?? 'Hermes'}
-                face={workBesideFace}
-                display={chatDisplay}
-                onBack={() => setWorkBeside(null)}
-                onOpenChat={() => {
-                  setWorkBeside(null)
-                  setBotsSide(true)
-                  setSelected({ id: workBeside.id, profile: workBeside.profile, title: workBeside.title })
-                }}
-              />
-            ) : showWork ? (
-              <WorkPanel
-                key={selected.profile ?? 'default'}
-                profile={selected.profile}
-                botName={workBot?.title ?? 'Hermes'}
-                snapshot={work.snapshot}
-                error={work.error}
-                onReload={() => void work.reload()}
-                onAnswered={() => void waiting.refresh()}
-                openChat={{ storedId: selected.id, liveId: chat.liveId, botChat: selected.botChat === true || !!openBotChat }}
-                onReadAhead={item => readChatAhead(item.sessionId, selected.profile, statusHost)}
-                onOpenChat={item => {
-                  // Beside its Bot Chat, a workstream opens in the panel's place (issue 3771).
-                  if (inBotChat) {
-                    setWorkBeside({ id: item.sessionId, profile: selected.profile, title: shownTitle(item) })
-                    return
-                  }
-                  // The panel is the bot tab's list of its work: its rows keep the bots beside the chat they open.
-                  setBotsSide(true)
-                  setSelected({ id: item.sessionId, profile: selected.profile, title: shownTitle(item) })
-                }}
-                onClose={() => setWorkOpen(false)}
-                tabs={panelTabBar}
-              />
+            ) : workPanelUp ? (
+              // Keyed: the list keeps its place while a workstream is open in front of it.
+              [
+                workBeside ? (
+                  <BesideChatPane
+                    key={`work:${workBeside.id}`}
+                    chat={workBeside}
+                    host={status.url ?? ''}
+                    sessionAuthority={status.sessionAuthority === true}
+                    connected={connected}
+                    author={workBot?.title ?? 'Hermes'}
+                    face={workBesideFace}
+                    display={chatDisplay}
+                    onBack={() => setWorkBeside(null)}
+                    onOpenChat={() => {
+                      setWorkBeside(null)
+                      setBotsSide(true)
+                      setSelected({ id: workBeside.id, profile: workBeside.profile, title: workBeside.title })
+                    }}
+                  />
+                ) : null,
+                workPanelUp ? (
+                  <WorkPanel
+                    key={`list:${selected.profile ?? 'default'}`}
+                    hidden={!!workBeside}
+                    profile={selected.profile}
+                    botName={workBot?.title ?? 'Hermes'}
+                    snapshot={work.snapshot}
+                    error={work.error}
+                    onReload={() => void work.reload()}
+                    onAnswered={() => void waiting.refresh()}
+                    openChat={{ storedId: selected.id, liveId: chat.liveId, botChat: selected.botChat === true || !!openBotChat }}
+                    onReadAhead={item => readChatAhead(item.sessionId, selected.profile, statusHost)}
+                    onOpenChat={item => {
+                      // Beside its Bot Chat, a workstream opens in the panel's place (issue 3771).
+                      if (inBotChat) {
+                        setWorkBeside({ id: item.sessionId, profile: selected.profile, title: shownTitle(item) })
+                        return
+                      }
+                      // The panel is the bot tab's list of its work: its rows keep the bots beside the chat they open.
+                      setBotsSide(true)
+                      setSelected({ id: item.sessionId, profile: selected.profile, title: shownTitle(item) })
+                    }}
+                    onClose={() => setWorkOpen(false)}
+                    tabs={panelTabBar}
+                  />
+                ) : null,
+              ]
             ) : filesOpen && chat.cwd ? (
               <FilesPanel
                 root={chat.cwd}
