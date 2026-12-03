@@ -10,7 +10,7 @@ import { useRecorder } from '../state/useRecorder'
 import { blobToBase64, durationLabel, transcribe, voiceFileName, voicePromptText } from '../state/voice'
 import { sendDidNotGo, suggestCommands, type SlashCommand } from '../state/slash'
 import { INSTRUCTIONS_EVENT, TAP_GUARD_MS, askable, instructionsKey, pauseDelay, type DraftGuesses } from '../state/predictive'
-import { composerDrafts, draftStoreKey, joinDrafts, type ComposerDraft } from '../state/composerDrafts'
+import { composerDrafts, draftStoreKey, joinDrafts, sameDraftTab, type ComposerDraft } from '../state/composerDrafts'
 import { SummaryHost } from '../state/useStepSummaries'
 import { ClipInbox, indexedClipStore, keepsAfter, memoryClipStore, withRetries, type DictationClip } from '../state/dictationClips'
 import { botMentionChoices, filterMentionChoices, insertingMention, mentionQueryAt, mentionTag, type MentionChoice } from '../state/botMentions'
@@ -56,6 +56,11 @@ interface Props {
   focusKey: string
   /** Which chat's draft this is: words, files and a reply wait here for that chat until sent. Defaults to `focusKey`. */
   draftKey?: string
+  /**
+   * The chat draft key a send from a New Chat just made. Once Hermes gives a new chat its id, its words, files, reply and
+   * sends still out belong to the chat, not the tab's New Chat draft (desktop#1130). A new object each time: it is taken once.
+   */
+  draftClaim?: { key: string } | null
   /** Pictures and files can go with the message: the Attach button, a pasted picture, a long paste, a drop. */
   canAttach?: boolean
   /** Where else a dropped file attaches (the chat around the composer). */
@@ -132,6 +137,7 @@ export function Composer({
   onStop,
   focusKey,
   draftKey,
+  draftClaim,
   canAttach,
   dropZone,
   onStagedChange,
@@ -239,9 +245,31 @@ export function Composer({
   shownDraft.current = { text, attachments, replyTo }
   const shownKey = useRef(storeKey)
   shownKey.current = storeKey
+  // The draft's key before this one, so a chat Hermes names takes the New Chat's words over (desktop#1130).
+  const previousKey = useRef<string | null>(null)
+  /** Sends still out, by the draft each went to: the chat's own key takes them along when it gets its id. */
+  const outSends = useRef(new Set<{ key: string }>())
+  // The claim already taken, by its key: a later return to this chat never carries another chat's draft into it.
+  const takenClaim = useRef<string | null>(null)
   useEffect(() => {
     recorder.cancel()
-    const kept = composerDrafts.peek(storeKey)
+    // A send from a New Chat made the chat: what waits here, and the sends still out, belong to the chat now, and the
+    // tab's New Chat draft stays empty for the next one (desktop#1130).
+    const from = previousKey.current
+    previousKey.current = storeKey
+    const to = draftClaim ? draftStoreKey(host, draftClaim.key) : null
+    const taking = !!draftClaim && draftClaim.key !== takenClaim.current && to === storeKey && from !== null && from !== storeKey
+    // The same draft under another profile: a roster read names the bot for a New Chat sent from while still bot-less, so
+    // the words typed before it landed and the sends still out belong to that draft, not to a key no composer shows
+    // (desktop#1130's review).
+    const renamed = !taking && from !== null && sameDraftTab(from, storeKey)
+    let carried: ComposerDraft | null = null
+    if (from !== null && (taking || renamed)) {
+      carried = composerDrafts.carry(from, storeKey)
+      for (const out of outSends.current) if (out.key === from) out.key = storeKey
+    }
+    if (taking) takenClaim.current = draftClaim.key
+    const kept = carried ?? composerDrafts.peek(storeKey)
     setText(kept?.text ?? '')
     setAttachments(kept?.attachments ?? [])
     setNotice(null)
@@ -548,8 +576,16 @@ export function Composer({
     const words = address ? address(text) : text
     const outcome = onSend(replying ? wrapReply(replyTo, words.trim()) : words, attachments)
     // A refused send (a bot chat's reset with attachments) gives the draft back too, attachments included.
-    // It goes back by its chat, not to this composer, which may have closed or been replaced by then (desktop#1112).
-    if (outcome) void outcome.then(went => sendDidNotGo(went) && composerDrafts.giveBack(sentKey, sent))
+    // It goes back by its chat, not to this composer, which may have closed or been replaced by then (desktop#1112),
+    // and to the chat's own key once Hermes named the chat the send made (desktop#1130).
+    if (outcome) {
+      const out = { key: sentKey }
+      outSends.current.add(out)
+      void outcome.then(went => {
+        outSends.current.delete(out)
+        if (sendDidNotGo(went)) composerDrafts.giveBack(out.key, sent)
+      })
+    }
     setText('')
     setAttachments([])
     setNotice(null)

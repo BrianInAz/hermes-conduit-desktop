@@ -27,6 +27,21 @@ export const draftStoreKey = (host: string, chat: string) => `${host}\u0000${cha
 /** A chat's own draft: its profile and id ('new' before Hermes makes one). */
 export const chatDraft = (profile: string | undefined, id: string | null | undefined) => `chat\u0000${profile ?? ''}\u0000${id ?? 'new'}`
 
+/**
+ * Two keys naming the same draft under another profile: the tab's New Chat key keeps its draft tab when a roster read
+ * names the bot for a New Chat that was sent from while still bot-less, and a chat's id stays its own when a profile is
+ * learned late. The words and the sends still out belong to that draft, so they follow the key (desktop#1130's review).
+ */
+export const sameDraftTab = (a: string, b: string) => a !== b && a.slice(a.lastIndexOf('\u0000')) === b.slice(b.lastIndexOf('\u0000'))
+
+/**
+ * The draft a send from a New Chat just made, for the composer to take over: only while that chat is the one open, so a
+ * later chat switch never carries another chat's draft into it (desktop#1130). The profile comes from the open chat, the
+ * one the composer keys by, so a claim can never name a key the composer isn't showing.
+ */
+export const claimedDraftKey = (claim: { id: string } | null, open: { id: string | null; profile?: string }): string | null =>
+  claim && open.id === claim.id ? chatDraft(open.profile, claim.id) : null
+
 /** A composer on screen, as the store reaches it. */
 export interface ShownComposer {
   /** A failed send's words, put in after anything newer in its field (joinDrafts). */
@@ -68,6 +83,18 @@ export class DraftStore {
     const composer = this.shown.get(key)?.at(-1)
     if (composer) composer.putBack(draft)
     else this.save(key, joinDrafts(this.drafts.get(key) ?? { text: '', attachments: [], replyTo: null }, draft))
+  }
+
+  /**
+   * A New Chat got its id: its draft belongs to the chat now, and the New Chat's own key stays empty, so the tab's next
+   * one starts blank (desktop#1130). Anything already kept for the chat follows the newer words here.
+   */
+  carry(from: string, to: string): ComposerDraft | null {
+    if (from === to) return this.peek(to)
+    const moved = this.drafts.get(from)
+    this.drafts.delete(from)
+    if (moved) this.save(to, joinDrafts(moved, this.drafts.get(to) ?? { text: '', attachments: [], replyTo: null }))
+    return this.peek(to)
   }
 
   /** A dictation's words join its chat's draft: typed into the composer showing it, or added to the kept draft. */
