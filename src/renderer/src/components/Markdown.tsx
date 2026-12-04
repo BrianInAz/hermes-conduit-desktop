@@ -12,6 +12,7 @@ import { remarkDesktopCards } from '../state/desktopCards'
 import { remarkHtmlTags, withFoldsApart } from '../state/htmlInReplies'
 import { markdownBlocks } from '../state/markdownBlocks'
 import { withMathMarked } from '../state/replyMath'
+import { rememberSvgBlockView, svgBlockView, svgPicture } from '../state/svgReply'
 import { rehypeTextDirection } from '../state/textDirection'
 import { DesktopCard } from './DesktopCard'
 import { isMermaidClass, MermaidDiagram } from './MermaidDiagram'
@@ -188,6 +189,57 @@ function Pre({ children }: { children?: ReactNode }) {
   )
 }
 
+/** The source of a fenced `svg` block, or null where a block holds any other code. */
+function svgSource(children: ReactNode): string | null {
+  const code = Array.isArray(children) && children.length === 1 ? children[0] : children
+  if (!isValidElement(code)) return null
+  const className = (code.props as { className?: string }).className
+  return className?.split(' ').includes('language-svg') ? codeToCopy(code) : null
+}
+
+/** A fenced `svg` block drawn as a picture (issue 1169); its source one click away, and the block as code where the SVG isn't safe or won't draw. */
+function SvgBlock({ url, title, code, children }: { url: string; title: string; code: string; children?: ReactNode }) {
+  // Kept by the block's source: a streamed reply remounts its blocks when it settles.
+  const [view, setView] = useState(() => svgBlockView(code))
+  const show = (next: 'source' | 'broken' | undefined) => {
+    rememberSvgBlockView(code, next)
+    setView(next)
+  }
+  if (view) {
+    return (
+      <>
+        <Pre>{children}</Pre>
+        {view !== 'broken' && (
+          <button type="button" className="svg-toggle" onClick={() => show(undefined)}>
+            {t('Image')}
+          </button>
+        )}
+      </>
+    )
+  }
+  return (
+    <div className="svg-block">
+      <img src={url} alt={title || t('Image')} draggable={false} onError={() => show('broken')} />
+      <button type="button" className="svg-toggle" onClick={() => show('source')}>
+        {t('Show Source')}
+      </button>
+    </div>
+  )
+}
+
+/** A reply's code block: an `svg` one as a picture where it is safe to draw, else code with Copy. */
+function CodeOrSvg({ children }: { children?: ReactNode }) {
+  const source = svgSource(children)
+  const picture = source === null ? null : svgPicture(source)
+  return picture ? (
+    <SvgBlock key={source} url={picture.url} title={picture.title} code={source!}>
+      {children}
+    </SvgBlock>
+  ) : (
+    <Pre>{children}</Pre>
+  )
+}
+
 /** A link to a chat (`conduit://session/…`): opens it in the chat's column, where there is one; plain words elsewhere. */
 function ChatLink({ href, icons, children }: { href: string; icons: boolean; children?: ReactNode }) {
   const actions = useContext(WorkLinks)
@@ -317,12 +369,13 @@ const components: Components = {
       <p {...props}>{children}</p>
     )
   },
-  // A ```mermaid block draws as its diagram, its source shown until then or where it can't (desktop issue 1043).
+  // A ```mermaid block draws as its diagram, its source shown until then or where it can't (desktop issue 1043);
+  // a ```svg block draws as a picture where it can (CodeOrSvg, issue 1169).
   pre: ({ children }) =>
     isValidElement(children) && isMermaidClass((children.props as { className?: unknown }).className) ? (
       <MermaidDiagram source={codeToCopy(children)} fallback={<Pre>{children}</Pre>} />
     ) : (
-      <Pre>{children}</Pre>
+      <CodeOrSvg>{children}</CodeOrSvg>
     ),
   code: ({ className, children }) => <Code className={className}>{children}</Code>,
   // A Markdown picture draws as a reply's picture: never wider than its column, a click opens it larger.
