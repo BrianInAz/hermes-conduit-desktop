@@ -239,6 +239,26 @@ function takesAnswers(ids: readonly string[], questions: readonly { question: st
 }
 
 /**
+ * Whether this row's wait is the question answered here, on Hermes' own card (issue 1259): the plugin keeps the row
+ * until its loop sees the answer, and this computer's list would draw it again as a Needs you row the moment Hermes'
+ * card goes. The answer is claimed as `rowCards` claims it, so a re-ask keeps its own wait.
+ */
+export function rowAnsweredHere(row: WaitingRow): boolean {
+  // A question row from a plugin without `card_answers` carries no `decision`, and one whose question this app could not
+  // parse carries no `question`: its summary is all it has to hold the words answered on Hermes' card. An approval's row
+  // carries no question at all, so it is never taken for one.
+  if (row.kind !== 'question') return false
+  const questions = row.decision?.questions.length
+    ? row.decision.questions
+    : row.question
+      ? [{ question: row.question.text }]
+      : row.summary
+        ? [{ question: row.summary }]
+        : []
+  return !!questions.length && takesAnswers(row.sessionIds, questions, row.id, row.at)
+}
+
+/**
  * The chat's relayed questions as cards, after the phone's (hermes-conduit
  * issue 2556): its profile's rows naming one of the ids it goes by that carry
  * a `decision`, unless Hermes' own card in the chat holds the wait (a live
