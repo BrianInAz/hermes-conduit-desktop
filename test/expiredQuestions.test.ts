@@ -37,8 +37,16 @@ describe('questions Hermes stopped waiting for (issue 2850)', () => {
   it('lets one go once the person dismisses it in the Work panel', () => {
     markExpired(ask('a'))
     markExpired({ ...ask('b', 's2'), params: { questions: [{ id: 'q1', question: 'Keep going?' }] } })
-    dropExpiredAsking('  Run the fix? ')
+    dropExpiredAsking('  Run the fix? ', { live: 's1' })
     expect(expiredFor('s1')).toEqual([])
+    expect(expiredFor('s2')).toHaveLength(1)
+  })
+
+  it('touches no kept card when nothing says which chat asked', () => {
+    markExpired(ask('a'))
+    markExpired(ask('b', 's2'))
+    dropExpiredAsking('Run the fix?')
+    expect(expiredFor('s1')).toHaveLength(1)
     expect(expiredFor('s2')).toHaveLength(1)
   })
 
@@ -139,7 +147,7 @@ describe('a dismissed question leaves its own chat and its own question only (#3
     // "" is the Bot Chat.
     expect(askedInOf('', { storedId: 'c1', liveId: 'L', botChat: true })).toEqual({ live: 'L', stored: '' })
     expect(askedInOf('', { storedId: 'c1', liveId: 'L' })).toEqual({ notLive: 'L', stored: '' })
-    // No live chat on screen: the wording decides, as before.
+    // No live chat on screen: the caller's saved id and its session mapping decide, or nothing is touched.
     expect(askedInOf('c1', { storedId: 'c1' })).toBeUndefined()
     expect(askedInOf('c1')).toBeUndefined()
   })
