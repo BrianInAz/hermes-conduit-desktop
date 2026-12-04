@@ -619,6 +619,7 @@ function Shell({
     seekRow,
     liveSession,
     removeNote,
+    compressing,
     react: reactTo
   } = useChat(selected.id, selected.profile, status.sessionAuthority === true, connected, selected.botChat === true, selected.id ? undefined : selected.folder, status.url ?? '', selected.draft, selected.id ? undefined : selected.title, draftTabOpen)
   // A turn of the chat running in the gateway, on hermes dashboard, and the gateway's queue (liveWork.ts).
@@ -3692,6 +3693,7 @@ function Shell({
                     running={running}
                     onClose={closeContext}
                     onCompress={() => void onSend('/compress')}
+                    compressing={compressing}
                   />
                 ) : null}
               </PanelPresence>
@@ -3774,6 +3776,7 @@ function Shell({
                 }}
               />
               <Composer
+                compressing={compressing}
                 browserPage={chatBrowser.viewing}
                 sendNow={sendNow}
                 placeholder={t('Message {name}…', { name: botTitle })}
