@@ -12,6 +12,10 @@ describe('sentTime', () => {
     expect(sentTime(at(0), now)).toBe(time(at(0)))
   })
 
+  it('shows only the time for a time just past midnight on a clock ahead', () => {
+    expect(sentTime(at(-1, 0, 10), now)).toBe(time(at(-1, 0, 10)))
+  })
+
   it('names yesterday rather than numbering it', () => {
     const shown = sentTime(at(1), now)
     expect(shown.endsWith(` ${time(at(1))}`)).toBe(true)
@@ -23,7 +27,9 @@ describe('sentTime', () => {
   })
 
   it("numbers the day before when the language has no word for it, and older days, by day and month", () => {
-    for (const days of [2, 10]) {
+    // In English the computer's own locale says it, which may have a word for the day before (es "anteayer").
+    const dayBeforeHasWord = !/\d/.test(new Intl.RelativeTimeFormat(undefined, { numeric: 'auto' }).format(-2, 'day'))
+    for (const days of dayBeforeHasWord ? [10] : [2, 10]) {
       const shown = sentTime(at(days), now)
       const dayMonth = new Intl.DateTimeFormat(undefined, { day: '2-digit', month: '2-digit' }).format(at(days))
       expect(shown).toContain(dayMonth)

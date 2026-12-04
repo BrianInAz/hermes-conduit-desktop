@@ -30,6 +30,7 @@ import { openPageInBrowser, saveHostFile, sayIfFailed } from '../state/saveMedia
 import { FileViewer, viewerKind } from './FileViewer'
 import { locale, t } from '@shared/i18n'
 import { sentTime } from '../state/sentTime'
+import { replySelection } from '../state/replySelection'
 import { blockquote, copyableReply, excerpt, parseReplyEnvelope, sameQuotedText, type QuoteRequest } from '../state/quote'
 import { BoardFollowUps, BoardView } from './BoardView'
 import { placeBoards, sameBoards, type PlacedBoard } from '../state/boards'
@@ -347,18 +348,6 @@ export function revealPassage(container: HTMLElement | null, key: string | undef
   passageTimer = setTimeout(() => highlights.delete(PASSAGE_HIGHLIGHT), 2400)
 }
 
-/** A reply's selection: its text and the row it's in, when it lies within one finished reply. */
-function replySelection(): { key: string; text: string } | null {
-  const selection = window.getSelection()
-  const text = selection?.toString() ?? ''
-  if (!selection || selection.rangeCount === 0 || !text.trim()) return null
-  const range = selection.getRangeAt(0)
-  const replyOf = (node: Node) => (node instanceof Element ? node : node.parentElement)?.closest<HTMLElement>('.assistant[data-key]')
-  const start = replyOf(range.startContainer)
-  if (!start || start !== replyOf(range.endContainer) || !start.dataset.key) return null
-  return { key: start.dataset.key, text }
-}
-
 /** The menu for text selected in a reply (right-click): Copy, Quote and Pin, as the phone's selection menu. */
 function SelectionMenu({ at, items, onClose }: { at: { x: number; y: number }; items: MessageMenuItem[]; onClose: () => void }) {
   const ref = useRef<HTMLDivElement>(null)
@@ -633,7 +622,7 @@ interface ItemProps {
   item: TranscriptItem
   /** Who answers in this chat, for "Replying to". */
   author: string
-  /** The answering bot's face heading each reply with its name and time, as on the phone, moving on the newest one. */
+  /** The answering bot's face heading each reply with its name, as on the phone, moving on the newest one. */
   face?: (moving: boolean) => React.ReactNode
   onQuote?: (request: QuoteRequest) => void
   /** The card's click for a quote, when the quoted reply is loaded. */
