@@ -1,7 +1,8 @@
 /**
  * Conduit's keyboard shortcuts, after the phone's catalog: ⌘N New Chat, ⌘F
  * Search, ⌘. Stop, ⌘, Settings, ⌘1 to ⌘6 the sections, ⌘+ ⌘− ⌘0 (and Ctrl with the scroll wheel) the chat's
- * text size, ⌘\ the chat list, ⌘B the workbench and ⌘/ this list. The Mac's menu bar holds them there; Windows
+ * text size, ⌘\ the chat list, ⌘B the workbench, ⌘⇧R Record (⌘↩ while recording sends the voice message)
+ * and ⌘/ or ⌘K this list. The Mac's menu bar holds them there; Windows
  * has no menu bar, so the window reads Ctrl and the same key.
  */
 import { readEnterSends, sendKeyGlyphs } from './returnKey'
@@ -22,7 +23,8 @@ const KEYS: Partial<Record<MenuAction, string[]>> = {
   'text-bigger': ['+', '='],
   'text-smaller': ['-', '_'],
   'text-normal': ['0'],
-  shortcuts: ['/', '?'],
+  // ⌘K too, the key many apps open their commands with (issue 1173); ⌘/ is the one shown.
+  shortcuts: ['/', '?', 'k'],
   'toggle-sidebar': ['\\'],
   'toggle-workbench': ['b'],
   'go-1': ['1'],
@@ -33,11 +35,31 @@ const KEYS: Partial<Record<MenuAction, string[]>> = {
   'go-6': ['6']
 }
 
+/**
+ * The shortcuts that take Shift as well (⌘⇧R, Ctrl+Shift+R): Shift held, they come first; without it, never.
+ * KEYS' own keys don't look at Shift, as ? and + are shifted keys on many layouts.
+ */
+const SHIFT_KEYS: Partial<Record<MenuAction, string[]>> = {
+  record: ['r']
+}
+
+/** Every key the catalog holds, as `shift+key` for a shifted one: no two actions may share one (shortcuts.test.ts). */
+export function catalogKeys(): { action: MenuAction; key: string }[] {
+  const plain = (Object.entries(KEYS) as [MenuAction, string[]][]).flatMap(([action, keys]) => keys.map(key => ({ action, key })))
+  const shifted = (Object.entries(SHIFT_KEYS) as [MenuAction, string[]][]).flatMap(([action, keys]) => keys.map(key => ({ action, key: `shift+${key}` })))
+  return [...plain, ...shifted]
+}
+
 /** Ctrl (or ⌘ on a Mac, where the menu bar normally answers first) and a key, as the action it runs. */
-export function shortcutFor(event: Pick<KeyboardEvent, 'key' | 'ctrlKey' | 'metaKey' | 'altKey'>, mac: boolean): MenuAction | null {
+export function shortcutFor(event: Pick<KeyboardEvent, 'key' | 'ctrlKey' | 'metaKey' | 'altKey'> & { shiftKey?: boolean }, mac: boolean): MenuAction | null {
   const command = mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey
   if (!command || event.altKey) return null
   const key = event.key.toLowerCase()
+  if (event.shiftKey) {
+    for (const [action, keys] of Object.entries(SHIFT_KEYS) as [MenuAction, string[]][]) {
+      if (keys.includes(key)) return action
+    }
+  }
   for (const [action, keys] of Object.entries(KEYS) as [MenuAction, string[]][]) {
     if (keys.includes(key)) return action
   }
@@ -48,10 +70,18 @@ export function shortcutFor(event: Pick<KeyboardEvent, 'key' | 'ctrlKey' | 'meta
 /** Send's keys follow Settings › Keys & Quick Ask › Enter sends (state/returnKey.ts). */
 export const sendKeys = (mac: boolean, enterSends = readEnterSends()): string[] => sendKeyGlyphs(enterSends, mac)
 export const stopKeys = (mac: boolean): string[] => [glyphs('stop', mac), 'Esc']
+/** The key that sends a running recording as a voice message, whatever Enter sends says (state/recordKey.ts). */
+export const voiceSendKey = (mac: boolean): string => (mac ? '⌘↩' : 'Ctrl+Enter')
 
 /** "⌘N" on a Mac, "Ctrl+N" elsewhere. */
 export function glyphs(action: MenuAction, mac: boolean): string {
-  const key = KEYS[action]?.[0] ?? ''
+  const shifted = SHIFT_KEYS[action]?.[0]
+  if (shifted) return mac ? `⌘⇧${shifted.toUpperCase()}` : `Ctrl+Shift+${shifted.toUpperCase()}`
+  return keyGlyph(KEYS[action]?.[0] ?? '', mac)
+}
+
+/** One key of the catalog with the command key: "⌘K" on a Mac, "Ctrl+K" elsewhere. */
+function keyGlyph(key: string, mac: boolean): string {
   if (mac) return `⌘${key === '-' ? '−' : key.toUpperCase()}`
   return `Ctrl+${key === '+' ? 'Plus' : key === '-' ? 'Minus' : key.toUpperCase()}`
 }
@@ -102,6 +132,9 @@ export function shortcutGroups(
         row(t('Search'), 'search'),
         { title: t('Send'), keys: sendKeys(mac) },
         { title: t('Stop'), keys: stopKeys(mac) },
+        // Pressed again it ends the recording as Enter does, Dictate; ⌘Enter while it records sends it (issue 1173).
+        row(t('Record'), 'record'),
+        { title: t('Send voice message'), keys: [voiceSendKey(mac)] },
         row(t('Show or Hide Sidebar'), 'toggle-sidebar'),
         // The workbench beside a chat with a folder, and its terminals, as an editor's keys.
         row(t('Show or Hide Workbench'), 'toggle-workbench'),
@@ -130,7 +163,7 @@ export function shortcutGroups(
         { title: t('Zoom the chat text with the wheel'), keys: ['Ctrl+Scroll'] }
       ]
     },
-    { title: '', rows: [row(t('Keyboard Shortcuts'), 'shortcuts')] }
+    { title: '', rows: [{ title: t('Keyboard Shortcuts'), keys: [glyphs('shortcuts', mac), keyGlyph(KEYS.shortcuts!.at(-1)!, mac)] }] }
   ]
 }
 
