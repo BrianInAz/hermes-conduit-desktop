@@ -3,7 +3,7 @@ import { CallLines } from './CallLines'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { CallBacks, callMeMarker, chatWork, jobWork, withSession, type CallWork } from '../state/callbacks'
 import { language, t } from '@shared/i18n'
-import { gateway } from '../gateway'
+import { GatewayError, gateway } from '../gateway'
 import { askedQuestionsForCall } from '../state/askedForCalls'
 import { stopReading } from '../state/readAloud'
 import type { TranscriptItem } from '../state/transcript'
@@ -14,6 +14,7 @@ import {
   NO_REPLY,
   RECONNECT_GRACE_MS,
   REJOIN_NOTE,
+  rejoinNoteWith,
   SENT_TO_CHAT,
   SESSION_PATH,
   SESSION_TIMEOUT_MS,
@@ -66,6 +67,7 @@ import { NO_PHONE_READS, delegatedPhoneReply, gptLivePhoneRules, loadPhoneReads,
 import { CALL_BROWSER, NO_CALL_BROWSER, callToolTyped, delegatedBrowserReply, gptLiveBrowserBlock, loadCallBrowser, withCallBrowser, type CallBrowser } from '../state/callBrowser'
 import { dashboardHost } from '../state/dashboardProfile'
 import { RECONNECT_ATTEMPTS, reconnectDelayMs } from '@shared/liveReconnect'
+import { CallGap, gapNote, playDropCue } from '../state/callGap'
 
 interface Props {
   profile?: string
@@ -130,6 +132,12 @@ const GOODBYE =
  * you talk with GPT-Live, and what you ask it to do goes to Hermes as the chat's
  * next message, with Hermes' reply told back to you in the call.
  */
+/** The host answered a session request with no: trying again gets the same answer. */
+class SessionRefused extends Error {}
+
+/** A gateway status that refuses rather than fails: not a timeout or a rate limit, which a retry can get past. */
+const refusedCode = (code?: number) => code !== undefined && code >= 400 && code < 500 && code !== 408 && code !== 429
+
 export function GptLiveCall({
   profile,
   chatId,
@@ -246,10 +254,22 @@ export function GptLiveCall({
   const rejoining = useRef(false)
   const sessionUp = useRef(false)
   const delegations = useRef(new Set<string>())
+  // What the user says while the call is down, given to the model once it's back.
+  const gap = useRef(new CallGap(profile))
+
+  // What the call had for the model while it reconnected (a reply from Hermes, a job's news): it goes after the
+  // rejoin note, so nothing that came in during the drop is lost.
+  const held = useRef<[string, Channel, string | null][]>([])
+  // Why the latest reconnect attempt failed, told when they run out.
+  const lastError = useRef<string | null>(null)
 
   const append = (text: string, channelName: Channel, delegationId: string | null) => {
     const dc = channel.current
-    if (!dc || dc.readyState !== 'open') return false
+    if (!dc || dc.readyState !== 'open') {
+      if (!rejoining.current || ended.current) return false
+      held.current.push([text, channelName, delegationId])
+      return true
+    }
     // A reply to a delegation an earlier session made goes without its id: this session never had it.
     const id = delegationId !== null && delegations.current.has(delegationId) ? delegationId : null
     for (const message of appendMessages(text, channelName, id, dialect.current)) dc.send(JSON.stringify(message))
@@ -257,6 +277,8 @@ export function GptLiveCall({
   }
 
   const teardown = () => {
+    gap.current.cancel()
+    held.current = []
     save()
     if (quiet.current) window.clearTimeout(quiet.current)
     try {
@@ -481,6 +503,19 @@ export function GptLiveCall({
     }, OPENING_FALLBACK_MS)
   }
 
+  // The user's finished turn, heard live or said during a reconnect: it's what the next delegation asks for.
+  // `open`: what's being said now, kept when the turn that finished came from a reconnect's recording.
+  const userFinished = (text: string, open = '') => {
+    words.current = { done: [words.current.done, text].filter(Boolean).join(' '), open }
+    keep('user', text)
+    // With a request held, these words may be the answer: then they're spent on it.
+    const answered = askFirst.current.userFinished(text)
+    if (answered) {
+      words.current = { done: '', open: '' }
+      carryOut(answered)
+    }
+  }
+
   const handle = (event: ServerEvent) => {
     switch (event.type) {
       case 'started':
@@ -488,10 +523,26 @@ export function GptLiveCall({
         sessionUp.current = true
         startedOnce.current = true
         if (rejoining.current) {
-          // A new session after a drop: told it's back, never greeted again.
+          // A new session after a drop: told it's back, with what the user said meanwhile, never greeted again.
           rejoining.current = false
-          trace.current?.step(append(REJOIN_NOTE, 'speakable', null) ? 'Reconnected: rejoin note sent' : 'Reconnected: rejoin note not sent')
           if (!ending.current) setPhase('listening')
+          const session = pc.current
+          const rejoin = (said: string | null) => {
+            if (ended.current) return
+            // Dropped again while Hermes transcribed: the words go with the next rejoin.
+            if (pc.current !== session) return void (said && gap.current.carry(said))
+            // The words said meanwhile are the user's finished turn: a request, a goodbye or an answer, as if heard live.
+            if (said) {
+              closeLine('user', said)
+              userFinished(said, words.current.open)
+            }
+            const told = append(said ? rejoinNoteWith(gapNote(said)) : REJOIN_NOTE, 'speakable', null)
+            trace.current?.step(told ? `Reconnected: rejoin note sent${said ? ' with the words said meanwhile' : ''}` : 'Reconnected: rejoin note not sent')
+            for (const [text, channelName, delegationId] of held.current.splice(0)) append(text, channelName, delegationId)
+          }
+          // Nothing was recorded: the note goes now, without waiting on a transcription.
+          if (gap.current.pending) void gap.current.finish().then(rejoin)
+          else rejoin(null)
           return
         }
         sendOpening()
@@ -513,16 +564,8 @@ export function GptLiveCall({
       case 'turnDone':
         trace.current?.step(`Turn done: ${event.role}`)
         if (event.role === 'user') {
-          const text = event.transcript.trim() || words.current.open.trim()
-          words.current = { done: [words.current.done, text].filter(Boolean).join(' '), open: '' }
           closeLine('user', event.transcript)
-          keep('user', text)
-          // With a request held, these words may be the answer: then they're spent on it.
-          const answered = askFirst.current.userFinished(text)
-          if (answered) {
-            words.current = { done: '', open: '' }
-            carryOut(answered)
-          }
+          userFinished(event.transcript.trim() || words.current.open.trim())
         } else if (event.role === 'assistant') {
           closeLine('assistant', event.transcript)
           keep('assistant', event.transcript)
@@ -540,6 +583,8 @@ export function GptLiveCall({
         trace.current?.step(`Server error${event.code ? ` (${event.code})` : ''}`)
         // A late append after a close is expected noise.
         if (event.code === 'context_injection_incomplete') return
+        // A reconnect's session refused: the attempts go on, and the last refusal is what the call fails with.
+        if (rejoining.current && event.message) lastError.current = t('GPT-Live refused the conversation: {message}', { message: event.message })
         setPhase(current => {
           if (current === 'starting') {
             window.setTimeout(() =>
@@ -596,12 +641,16 @@ export function GptLiveCall({
     let startTimer = 0
     let dropTimer = 0
     let retryTimer = 0
+    // The reconnect attempt under way.
+    let attempting = 0
     // Read once per call: a reconnect's session gets the same briefing.
     let setup: { seeded: { role: 'user' | 'assistant'; text: string }[]; briefed: (rules: boolean) => string; briefedText: string; phone: PhoneReads } | null = null
 
     // Closes the session's peer and channel, keeping the microphone for the next one.
     const closePeer = () => {
       window.clearTimeout(startTimer)
+      // The greeting is once per call: its fallback ended with the first session.
+      window.clearTimeout(openingTimer.current)
       window.clearTimeout(dropTimer)
       if (quiet.current) window.clearTimeout(quiet.current)
       quiet.current = null
@@ -618,19 +667,33 @@ export function GptLiveCall({
       if (over()) return
       if (!startedOnce.current) return fail(t('The GPT-Live connection was lost.'))
       if (ending.current) return finish()
+      // A reconnect's own session whose connection failed before it started is one more failed attempt.
+      if (rejoining.current && !sessionUp.current) return retry(attempting, t('The GPT-Live connection was lost.'))
       closePeer()
+      // The microphone stays open: what's said until the call is back is kept, and a cue says it dropped.
+      if (gap.current.begin(mic.current)) playDropCue()
       reconnect(0)
     }
 
     const reconnect = (attempt: number) => {
+      attempting = attempt
       rejoining.current = true
+      if (!attempt) lastError.current = null
       delegations.current.clear()
       setPhase('reconnecting')
       trace.current?.step(attempt ? `Reconnect attempt ${attempt + 1}` : 'Reconnecting as a new GPT-Live session')
       // The first new session goes at once; retries wait 1, 2 and 4 seconds.
       retryTimer = window.setTimeout(() => {
         if (over()) return
-        void openSession(attempt).catch(e => retry(attempt, e instanceof Error ? e.message : String(e)))
+        void openSession(attempt).catch(e => {
+          const message = e instanceof Error ? e.message : String(e)
+          // A host that answered no (the wrong billing, a refusal) says the same next time: the call fails now.
+          if (e instanceof SessionRefused || (e instanceof GatewayError && refusedCode(e.code))) {
+            trace.current?.step('Reconnect refused')
+            return over() || fail(message)
+          }
+          retry(attempt, message)
+        })
       }, attempt ? reconnectDelayMs(attempt - 1) : 0)
     }
 
@@ -640,7 +703,7 @@ export function GptLiveCall({
       if (attempt < RECONNECT_ATTEMPTS) reconnect(attempt + 1)
       else {
         trace.current?.step('Reconnect gave up')
-        fail(message)
+        fail(lastError.current ?? message)
       }
     }
 
@@ -716,7 +779,13 @@ export function GptLiveCall({
       if (seeded.length) body.history = seeded
       if (voice) body.voice = voice
       trace.current?.step(`Session requested (${String(billing)}, ${peer.iceGatheringState} ICE, ${seeded.length} history items)`)
-      const answer = sessionAnswer(await gateway.http('POST', withProfile(SESSION_PATH, profile), body, SESSION_TIMEOUT_MS), billing)
+      const response = await gateway.http('POST', withProfile(SESSION_PATH, profile), body, SESSION_TIMEOUT_MS)
+      let answer: ReturnType<typeof sessionAnswer>
+      try {
+        answer = sessionAnswer(response, billing)
+      } catch (e) {
+        throw new SessionRefused(e instanceof Error ? e.message : String(e))
+      }
       trace.current?.step(`Session answered (${answer.dialect} events, briefing ${answer.briefingApplied ? 'applied' : 'sent after start'})`)
       if (over() || pc.current !== peer) return
       dialect.current = answer.dialect
@@ -803,6 +872,7 @@ export function GptLiveCall({
   const toggleMute = () => {
     const next = !muted
     setMuted(next)
+    gap.current.setMuted(next)
     mic.current?.getAudioTracks().forEach(track => (track.enabled = !next && !ending.current))
   }
 

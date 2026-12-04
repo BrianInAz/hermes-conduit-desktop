@@ -85,6 +85,7 @@ import { askedQuestionsForCall } from '../state/askedForCalls'
 import { NO_PHONE_READS, loadPhoneReads, phoneTool, type PhoneReads } from '../state/phoneReads'
 import { NO_CALL_BROWSER, callBrowserBlock, callTool, loadCallBrowser, withCallBrowser, type CallBrowser } from '../state/callBrowser'
 import { ECHO_TAIL_MS, SpeakerGate, echoDelay, micLatency, talksOver } from '../state/speakerGate'
+import { CallGap, gapNote, playDropCue } from '../state/callGap'
 
 interface Props {
   profile?: string
@@ -303,6 +304,24 @@ export function GeminiLiveCall({
     void saveCall(profile, callId.current, qwen ? 'qwen-live' : 'gemini-live', record.current, live.current.chatId, resumed.current?.from ?? 0, ringId, live.current.sideChatId)
   }
 
+  // What the user says while the call reconnects reaches the model once it's back, as on the phone (issue 3874).
+  const gap = useRef(new CallGap(profile))
+  const dropped = () => {
+    if (gap.current.begin(mic.current)) playDropCue()
+  }
+  const deliverGap = () => {
+    if (!gap.current.pending) return
+    void gap.current.finish().then(words => {
+      if (!words || ended.current || ending.current) return
+      // Dropped again while Hermes transcribed: the words go once the call is back.
+      if (!ready.current || !socket.current) return gap.current.carry(words)
+      keep('user', words)
+      addLine('user', words)
+      closeLines()
+      send(textTurn(gapNote(words)))
+    })
+  }
+
   const send = (message: Record<string, unknown>) => {
     if (!socket.current) return
     if (adapter.current) adapter.current.send(message)
@@ -342,6 +361,7 @@ export function GeminiLiveCall({
 
   const teardown = () => {
     save()
+    gap.current.cancel()
     // Every connection the call owns closes, as on the phone: the live one and a GoAway's next one, open or in setup.
     if (socket.current) window.conduit.liveClose(socket.current)
     socket.current = null
@@ -557,6 +577,7 @@ export function GeminiLiveCall({
           ready.current = true
           trace.current?.step('Session ready')
           setPhase('listening')
+          deliverGap()
         }
         sendOpening()
         return
@@ -717,6 +738,7 @@ export function GeminiLiveCall({
         // The turn that was arriving has no end coming on this connection.
         gate.current.replyEnded()
         setPhase('reconnecting')
+        dropped()
         trace.current?.step(resumeHandle.current && !qwen ? 'Connection lost: resuming the session' : 'Connection lost: opening a new session')
       }
       void open()
@@ -752,6 +774,7 @@ export function GeminiLiveCall({
       if (!ready.current) {
         ready.current = true
         setPhase('listening')
+        deliverGap()
       }
     }
     const stopListening = window.conduit.onLive(event => {
@@ -812,6 +835,7 @@ export function GeminiLiveCall({
           // As on the phone: most likely Search's own quota, so the call opens again without it.
           search = 'none'
           told = instructions({ ...toldWith, search })
+          if (ready.current) dropped()
           ready.current = false
           // A GoAway's next connection would resume with Search: it closes, and this one serves instead.
           handoff.current.drop()
@@ -824,6 +848,7 @@ export function GeminiLiveCall({
           if (ready.current) {
             ready.current = false
             setPhase('reconnecting')
+            dropped()
           }
           return
         }
@@ -995,6 +1020,7 @@ export function GeminiLiveCall({
     const next = !muted
     setMuted(next)
     mutedRef.current = next
+    gap.current.setMuted(next)
     // A muted microphone sends nothing: the server ends the user's turn now.
     if (next && ready.current) send(audioStreamEnd())
   }
