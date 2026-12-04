@@ -4046,14 +4046,14 @@ function Shell({
           <PulsePage
             pulse={pulse}
             onOpenChat={(target, draft) => {
-              setSelected({ id: target.id, profile: target.profile, title: target.title })
+              setSelected({ id: target.id, profile: target.profile, title: target.title, ...(target.botChat ? { botChat: true } : {}) })
               setSection('chats')
               if (draft) setQuote(quoteRequest({ draft }))
             }}
             onOpenBoard={() => setSection('tasks')}
             chips={pulseHostChips}
             onPickHost={pickPulseHost}
-            bots={glowBots} connected={connected}
+            bots={roster.bots === null && !roster.error ? null : glowBots} connected={connected}
           />
         ) : section === 'room' && shownCopy && shownCopyRoom ? (
           <RoomView
