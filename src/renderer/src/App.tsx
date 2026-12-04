@@ -113,7 +113,7 @@ import { disbandWarning, type Room } from './state/groups'
 import { readRoomChatsKept, useRooms } from './state/useGroups'
 import { useChat } from './state/useChat'
 import { useChatList } from './state/useChatList'
-import { askedInChat, chatIdsOf, rowCards, unmatchedWaiting, type WaitingRow } from './state/needsYou'
+import { askedInChat, chatIdsOf, opensWork, profileWaits, rowCards, unmatchedWaiting, type WaitingRow } from './state/needsYou'
 import { useRequests, useWaiting } from './state/useNeedsYou'
 import { clearExpired, useExpiredQuestions } from './state/expiredQuestions'
 import {
@@ -242,7 +242,7 @@ import { exportChat } from './state/chatExport'
 import { useChatCall } from './components/ChatCall'
 import { CallChatBridge, type CallChatData, type CallChatTarget } from './components/CallChatBridge'
 import { screenKey } from '@shared/screenWindows'
-import { useWork, useWorkSessions } from './state/useWork'
+import { useWork, useWorkSessions, type BotWork } from './state/useWork'
 import { shownTitle, type WorkItem } from './state/work'
 import { landsWithBots } from './state/workLinks'
 import { HermesCallSettings } from './components/HermesCallSettings'
@@ -1536,7 +1536,7 @@ function Shell({
   // ...their bots, on Bots Home and in the chat list's profile column (Eric, 2026-11-21: Chats held only this dashboard's).
   // Settings too: its profile dropdown lists every combined dashboard's profiles. So does Scheduled's column (Eric, 2026-11-22).
   const keptLiveUrls = useMemo(() => keptHosts.filter(h => h.state === 'live').map(h => h.url), [keptHosts])
-  const otherBots = useKeptBots(keptHosts, botsListShown || section === 'chats' || section === 'settings' || section === 'tasks')
+  const otherBots = useKeptBots(keptHosts, botsListShown || section === 'chats' || section === 'settings' || section === 'tasks' || section === 'needs')
   // ...with their pills, from their work read there (Eric, 2026-11-21: another host's "needs you" didn't show).
   const otherWork = useKeptWork(otherBots, botsListShown || section === 'chats')
   // The chat list's profile column, beside the list's own width: the list gives way to it before the chat does.
@@ -2466,6 +2466,27 @@ function Shell({
   // ...and their waits, badged, each opening through a switch.
   const keptWaiting = useKeptWaiting(keptHosts)
   const otherWaiting = useMemo(() => otherHostsWaiting(keptWaiting, waiting.rows), [keptWaiting, waiting.rows])
+  // Each bot's "needs you" is its Needs you rows (its chats', workstreams' and questions'), so the pill and the list agree
+  // (Eric, 2026-12-04); a bot with no work read still shows its chats' waits.
+  const botWork = useMemo(() => {
+    const out = new Map<string, BotWork>()
+    for (const name of botNames) {
+      const work = workByBot.get(name)
+      const needsYou = profileWaits(waiting.rows, name, work?.needsYou ?? 0)
+      if (work || needsYou) out.set(name, { working: work?.working ?? 0, doing: work?.doing, needsYou })
+    }
+    return out
+  }, [botNames, workByBot, waiting.rows])
+  const otherBotWork = useMemo(() => {
+    const out = new Map(otherWork)
+    for (const { host, bot } of otherBots) {
+      const key = keptWorkKey(host, bot.name)
+      const work = otherWork.get(key)
+      const needsYou = profileWaits(keptWaiting.filter(row => row.host === host), bot.name, work?.needsYou ?? 0)
+      if (work || needsYou) out.set(key, { working: work?.working ?? 0, doing: work?.doing, needsYou })
+    }
+    return out
+  }, [otherBots, otherWork, keptWaiting])
   const savedHosts = status.hosts
   const badgeFor = useCallback((url: string) => hostBadge(savedHosts ?? [], url, hostName), [savedHosts])
   // ...and their chats, in All.
@@ -2497,7 +2518,7 @@ function Shell({
   // the open chat's, matched case-insensitively, else the main profile when it's gone or hidden.
   const settingsBot = settingsProfileTile(profileTiles ?? [], selected.profile ?? 'default')?.bot ?? null
   const settingsProfile = settingsBot?.name ?? selected.profile ?? 'default'
-  const otherWaits = useCallback((tile: MixedTile) => otherWork.get(keptWorkKey(tile.host, tile.bot.name))?.needsYou ?? 0, [otherWork])
+  const otherWaits = useCallback((tile: MixedTile) => otherBotWork.get(keptWorkKey(tile.host, tile.bot.name))?.needsYou ?? 0, [otherBotWork])
   // A room started by dragging across dashboards brings the other's bots over your own Link to it.
   const farFor = useCallback(
     (host: string, name: string) =>
@@ -2844,11 +2865,24 @@ function Shell({
       // A wait in a room this Hermes hosts opens the room, as the phone's does.
       const room = row.roomId ? groupRooms.rooms?.find(r => r.roomId === row.roomId) : undefined
       if (room) return showRoom(room)
+      // A workstream with no chat yet: its bot's Bot Chat, with the Work panel holding its card.
+      const bot = opensWork(row) && !row.sessionIds.length ? roster.bots?.find(b => sameProfileAs(b.name, row.profile)) : undefined
+      if (bot) {
+        openBot(bot)
+        openTabRef.current('work')
+        return
+      }
       const known = (list.rows ?? []).find(r => row.sessionIds.includes(r.id))
       setSelected({ id: known?.id ?? row.sessionIds[0] ?? null, profile: known?.profile ?? row.profile, title: known?.title ?? row.title })
       setSection('chats')
+      // A workstream's wait opens its chat with its bot's Work panel beside it, where its card answers it, as the phone
+      // opens the workstream's chat at its bar (Eric, 2026-12-04).
+      if (opensWork(row)) {
+        setBotsSide(true)
+        openTabRef.current('work')
+      }
     },
-    [list.rows, groupRooms.rooms, showRoom]
+    [list.rows, groupRooms.rooms, showRoom, roster.bots, openBot]
   )
 
   /**
@@ -2888,25 +2922,6 @@ function Shell({
   )
   const openDockedRef = useRef(openDocked)
   openDockedRef.current = openDocked
-  const openOtherWaiting = useCallback(
-    (row: KeptWaitingRow) => {
-      // A wait in a room that dashboard hosts opens the room in place, as the phone's does, while its list holds it.
-      const room = row.roomId ? [...groupChats.before, ...groupChats.after].find(o => o.host === row.host && o.kind === 'room' && o.room.roomId === row.roomId) : undefined
-      if (room && room.kind === 'room') {
-        setOpenRoom(null)
-        setOpenCopy(null)
-        setDockedRoom({ host: row.host, kind: 'room', id: room.room.roomId, roomId: room.room.roomId, title: room.room.name })
-        setSection('room')
-        return
-      }
-      // The chat as that dashboard's list names it, when it's listed.
-      const known = otherChats.find(r => r.host === row.host && row.sessionIds.includes(r.id))
-      const id = known?.id ?? row.sessionIds[0]
-      if (!id) return
-      openDocked({ host: row.host, id, profile: known?.profile ?? row.profile, title: known?.title ?? row.title })
-    },
-    [otherChats, openDocked, groupChats.before, groupChats.after]
-  )
   const statusUrl = status.url ?? ''
   const openOtherChat = useCallback(
     (row: OtherChatRow) => openDocked({ host: row.host, id: row.id, profile: row.profile, title: row.title }),
@@ -2948,6 +2963,28 @@ function Shell({
         : { host: other.host, id: `new-${Date.now()}`, fresh: true, profile: other.bot.name, title: other.bot.title, author: other.bot.title, botChat: true }
     )
   }, [openDocked])
+  const openOtherWaiting = useCallback(
+    (row: KeptWaitingRow) => {
+      // A wait in a room that dashboard hosts opens the room in place, as the phone's does, while its list holds it.
+      const room = row.roomId ? [...groupChats.before, ...groupChats.after].find(o => o.host === row.host && o.kind === 'room' && o.room.roomId === row.roomId) : undefined
+      if (room && room.kind === 'room') {
+        setOpenRoom(null)
+        setOpenCopy(null)
+        setDockedRoom({ host: row.host, kind: 'room', id: room.room.roomId, roomId: room.room.roomId, title: room.room.name })
+        setSection('room')
+        return
+      }
+      // The chat as that dashboard's list names it, when it's listed.
+      const known = otherChats.find(r => r.host === row.host && row.sessionIds.includes(r.id))
+      const id = known?.id ?? row.sessionIds[0]
+      // A workstream with no chat yet opens its bot's Bot Chat there, whose Work tab holds its card.
+      const bot = !id && opensWork(row) ? otherBots.find(o => o.host === row.host && sameProfileAs(o.bot.name, row.profile)) : undefined
+      if (bot) return openOtherBot(bot)
+      if (!id) return
+      openDocked({ host: row.host, id, profile: known?.profile ?? row.profile, title: known?.title ?? row.title })
+    },
+    [otherChats, openDocked, groupChats.before, groupChats.after, otherBots, openOtherBot]
+  )
   useEffect(() => {
     const bot = takeBotAfterSwitch(statusUrl, roster.bots)
     if (bot) openBot(bot)
@@ -3333,7 +3370,7 @@ function Shell({
     onOpenDraft: draft => setOpenDraft(draft.id),
     roomLooks: roomLooks.looks,
     otherBots: otherBots,
-    otherWork: otherWork,
+    otherWork: otherBotWork,
     badgeFor: badgeFor,
     onOpenOther: openOtherBot,
     hostUrl: statusUrl,
@@ -3376,7 +3413,7 @@ function Shell({
               setOpenRoom(null)
               setSection('room')
             },
-    work: workByBot,
+    work: botWork,
     // Headings always; filing only while connected (the menus and drops need Edit Bot, which needs the host).
     categories: {
       order: categoryOrder.order,
@@ -3485,7 +3522,7 @@ function Shell({
                       : { profile: selected.profile ?? 'default' }
                 }
                 running={runningProfiles}
-                workOf={tile => (tile.own ? workByBot.get(tile.bot.name) : otherWork.get(keptWorkKey(tile.host, tile.bot.name)))}
+                workOf={tile => (tile.own ? botWork.get(tile.bot.name) : otherBotWork.get(keptWorkKey(tile.host, tile.bot.name)))}
                 badgeFor={tileBadge}
                 onOpen={tile => (tile.own ? openBot(tile.bot) : openOtherBot({ host: tile.host, bot: tile.bot }))}
               />

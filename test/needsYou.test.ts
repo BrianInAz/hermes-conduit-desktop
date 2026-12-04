@@ -9,7 +9,9 @@ import {
   askedQuestionsBlock,
   unmatchedWaiting,
   waitingFromResponse,
-  waitingPath
+  waitingPath,
+  opensWork,
+  profileWaits
 } from '../src/renderer/src/state/needsYou'
 
 const request = (over: Partial<PendingRequest>): PendingRequest => ({ id: 'r', method: 'approval', sessionId: 's', params: {}, receivedAt: 0, ...over })
@@ -67,6 +69,46 @@ describe('the waiting list', () => {
     expect(rows).toEqual([
       { id: 'w1', kind: 'question', sessionIds: ['stored-1', 'live-1'], title: 'Trip', summary: 'Which day?', questions: 2, at: 1_763_000_000_000, profile: 'work' }
     ])
+  })
+
+  it('lists every workstream that waits on you, so a bot’s needs you and the list agree (Eric, 2026-12-04)', () => {
+    const rows = waitingFromResponse(
+      {
+        waiting: [
+          { id: 'a1', kind: 'approval', session_ids: ['w-1'], title: 'W1', summary: 'Push it?', at: 30, work: 'W1' },
+          { id: 'work-W2', kind: 'workstream', reason: 'interrupted', work: 'W2', session_ids: ['w-2'], title: 'Tidy the docs', summary: 'Hermes restarted', questions: 0, at: 20 },
+          { id: 'q1', kind: 'question', session_ids: ['w-3'], title: 'W3', summary: 'Which?', questions: 1, at: 10, work: 'W3' },
+          { id: 'work-W6', kind: 'workstream', reason: 'needs_you', work: 'W6', session_ids: ['w-6'], title: 'Waits', at: 8 },
+          // A reason a newer plugin names still lists the row (the bot's count includes it); one with no ref isn't one.
+          { id: 'work-W4', kind: 'workstream', reason: 'later', work: 'W4', session_ids: ['w-4'], title: 'x', at: 5 },
+          { id: 'work-W5', kind: 'workstream', reason: 'screen', session_ids: [], title: 'x', at: 5 }
+        ]
+      },
+      'Conduit Chan'
+    )
+    expect(rows.map(r => [r.id, r.kind, r.work, r.reason])).toEqual([
+      ['a1', 'approval', 'W1', undefined],
+      ['work-conduit chan-W2-w-2-20', 'workstream', 'W2', 'interrupted'],
+      ['q1', 'question', 'W3', undefined],
+      ['work-conduit chan-W6-w-6-8', 'workstream', 'W6', 'needs_you'],
+      ['work-conduit chan-W4-w-4-5', 'workstream', 'W4', undefined]
+    ])
+    // The Work panel answers a workstream's approval and a workstream waiting on its own; a question is answered in its chat.
+    expect(rows.map(opensWork)).toEqual([true, true, false, true, true])
+    // A bot's count is its profile's rows, the main profile's by no name, and never below the Work strip's own (an older plugin).
+    expect(profileWaits(rows, 'conduit chan')).toBe(5)
+    expect(profileWaits(rows, 'Other')).toBe(0)
+    expect(profileWaits(rows, 'Other', 2)).toBe(2)
+    expect(profileWaits(waitingFromResponse({ waiting: [{ id: 'm', kind: 'approval', session_ids: ['s'] }] }), 'default')).toBe(1)
+    // Every bot counts its workstreams from W1: two bots' W1 rows stay two rows.
+    const w1 = { id: 'work-W1', kind: 'workstream', reason: 'interrupted', work: 'W1', title: 'x', at: 1 }
+    const a = waitingFromResponse({ waiting: [{ ...w1, session_ids: ['a-1'] }] }, 'Atlas')[0]!
+    const b = waitingFromResponse({ waiting: [{ ...w1, session_ids: ['b-1'] }] }, 'Nova')[0]!
+    expect(a.id).not.toBe(b.id)
+    // One Hermes saved at two addresses names its main profile 'default' here and nothing there: one row.
+    expect(waitingFromResponse({ waiting: [{ ...w1, session_ids: ['a-1'] }] }, 'default')[0]!.id).toBe(
+      waitingFromResponse({ waiting: [{ ...w1, session_ids: ['a-1'] }] })[0]!.id
+    )
   })
 
   it('keeps the hosted room a wait is in, so its row opens the room', () => {
