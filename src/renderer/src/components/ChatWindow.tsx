@@ -1,4 +1,6 @@
 import { drawChatScale } from '../state/chatScale'
+import { RING_FRESH_MS, usePlanLimits } from '../state/planLimits'
+import { setKeptAnswersHost } from '../state/keptAnswers'
 import { approvalMark } from '../state/approvalMode'
 import { applyScale, nextScale, readScale, scaleFromStorage, scaleStep, shortcutFor, wheelSteps } from '../state/shortcuts'
 import { forgetChatCategory } from '../state/chatCategories'
@@ -175,6 +177,8 @@ export function ChatWindow({ chat: request }: { chat: ChatWindowRequest }) {
 function WindowChat({ request, status }: { request: ChatWindowRequest; status: ConnectionStatus }) {
   const connected = status.phase === 'open'
   const host = status.url ?? ''
+  // Answers kept on this computer are per dashboard, as in the main window: the plan limits read (and keep) this one's.
+  setKeptAnswersHost(host)
   const profile = request.profile
   const botChat = request.botChat === true
   const docked = request.docked === true
@@ -226,6 +230,8 @@ function WindowChat({ request, status }: { request: ChatWindowRequest; status: C
   const liveWork = useLiveWork(chat.storedId ?? null, profile, connected && status.sessionAuthority !== true, useTranscriptValue(transcriptStore, state => state.running), queue.some(row => row.readOnly), applyLiveWork)
   // The transcript is drawn by LiveTranscript, so a streaming reply runs that, not this window, once a frame (desktop#212).
   const running = useTranscriptValue(transcriptStore, state => state.running)
+  // The ring's dot: the chat's provider's plan limits (hermes-conduit issue 3847).
+  const planLimits = usePlanLimits(profile, chat.provider, running, RING_FRESH_MS, connected)
   const plan = useTranscriptValue(transcriptStore, state => state.plan)
   // A reply in this window's chat sends the phone no push while a turn runs in it here (chatOnScreen.ts).
   // Docked in the main window, only while its pane is shown (dockedShown, below).
@@ -896,6 +902,7 @@ function WindowChat({ request, status }: { request: ChatWindowRequest; status: C
           }
           approval={approvalMark(chat)}
           context={chat.context}
+          planAlert={planLimits.alert}
           speed={replySpeeds.composer}
           promptCache={chat.cacheWarmUntil}
           onContext={() => {
