@@ -32,9 +32,9 @@ export const WAITING_POLL_MS = 20_000
  */
 export const WAITING_CARD_POLL_MS = 4_000
 
-/** The wait before the next read: short while a card shows, doubled after each failed read, and never past the usual poll. */
+/** The wait before the next read: short while a card shows (a row settled here shows none, even if the host still lists it), doubled after each failed read, and never past the usual poll. */
 export function waitingPollDelay(rows: readonly WaitingRow[], failedReads: number): number {
-  if (!rows.some(row => row.decision)) return WAITING_POLL_MS
+  if (!rows.some(row => row.decision && !settledRows.has(row.decision.requestId))) return WAITING_POLL_MS
   return Math.min(WAITING_CARD_POLL_MS * 2 ** Math.min(failedReads, 8), WAITING_POLL_MS)
 }
 
@@ -130,6 +130,9 @@ const MOST_SETTLED = 100
 /** Counts settlements, so a list that read the same rows is still published once after one (its cards are drawn from `settledRows`). */
 let settledRevision = 0
 export const settlementRevision = (): number => settledRevision
+
+/** Whether a relayed question was answered here: its row is a finished wait, whatever the host still lists. */
+export const rowSettled = (row: WaitingRow): boolean => !!row.decision && settledRows.has(row.decision.requestId)
 
 export function noteRowSettled(requestId: string): void {
   settledRevision++

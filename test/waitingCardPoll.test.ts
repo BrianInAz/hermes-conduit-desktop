@@ -37,6 +37,17 @@ describe("the waiting list's pace while a relayed question's card shows (issue 1
     expect(waitingPollDelay([], 0)).toBe(WAITING_POLL_MS)
   })
 
+  it('falls back to the usual poll when the only card was settled here and the host still lists the row', () => {
+    const settled = waitingFromResponse({ card_answers: true, waiting: [{ ...withCard.waiting[0], decision: { ...decision, request_id: 'conduit-push-listed' } }] }, 'furina')
+    expect(waitingPollDelay(settled, 0)).toBe(WAITING_CARD_POLL_MS)
+    noteRowSettled('conduit-push-listed')
+    expect(waitingPollDelay(settled, 0)).toBe(WAITING_POLL_MS)
+    expect(waitingPollDelay(settled, 3)).toBe(WAITING_POLL_MS)
+    // A second, unsettled card keeps the short pace.
+    const both = [...settled, ...waitingFromResponse(withCard, 'furina')]
+    expect(waitingPollDelay(both, 0)).toBe(WAITING_CARD_POLL_MS)
+  })
+
   it('reads again every few seconds while the card shows, and drops back once the phone answered and the row left', async () => {
     http.mockResolvedValue(withCard)
     const hook = renderHook(() => useWaiting(true, ['furina']), undefined)
@@ -178,6 +189,29 @@ describe('every trigger shares one paced reader (issue 1011)', () => {
     hook.unmount()
   })
 
+  it("does not bring a removed profile's rows back when its slow read lands after the list shrank", async () => {
+    let finishB!: (body: unknown) => void
+    let holdB = true
+    http.mockImplementation((_method: string, url: string) => {
+      if (named(url) === 'b' && holdB) return new Promise(resolve => (finishB = resolve))
+      return Promise.resolve(named(url) === 'a' ? withCard : without)
+    })
+    const hook = renderHook(({ names }: { names: string[] }) => useWaiting(true, names), { names: ['a', 'b'] })
+    await settle()
+    hook.rerender({ names: ['a'] })
+    await settle()
+    holdB = false
+    expect(hook.result().rows.map(r => r.profile)).toEqual(['a'])
+    finishB({ card_answers: true, waiting: [{ ...withCard.waiting[0], id: 'wb', decision: undefined }] })
+    await settle()
+    expect(hook.result().rows.map(r => r.profile)).toEqual(['a'])
+    expect(hook.result().rows.some(r => r.id === 'wb')).toBe(false)
+    // Nothing keeps reading it either.
+    await advance(60_000)
+    expect(http.mock.calls.filter(call => named(call[1] as string) === 'b')).toHaveLength(1)
+    hook.unmount()
+  })
+
   it('does not publish a new rows array when a read returns the same rows', async () => {
     http.mockResolvedValue(withCard)
     const hook = renderHook(() => useWaiting(true, ['furina']), undefined)
@@ -208,6 +242,21 @@ describe('every trigger shares one paced reader (issue 1011)', () => {
     const after = hook.result()
     await advance(WAITING_POLL_MS)
     expect(hook.result()).toBe(after)
+    hook.unmount()
+  })
+
+  it('leaves a row answered here out of the published list at once, so Needs you and the counts clear with the card', async () => {
+    const answered = { card_answers: true, waiting: [{ ...withCard.waiting[0], id: 'w-answered', decision: { ...decision, request_id: 'conduit-push-answered' } }, { ...without.waiting[0], id: 'w-other', session_ids: ['live-2'] }] }
+    http.mockResolvedValue(answered)
+    const hook = renderHook(() => useWaiting(true, ['furina']), undefined)
+    await settle()
+    expect(hook.result().rows.map(row => row.id)).toEqual(['w-answered', 'w-other'])
+    noteRowSettled('conduit-push-answered')
+    await act(async () => void window.dispatchEvent(new Event(WAITING_CHANGED)))
+    await settle()
+    // The host still lists it; the window does not.
+    expect(http).toHaveBeenCalledTimes(2)
+    expect(hook.result().rows.map(row => row.id)).toEqual(['w-other'])
     hook.unmount()
   })
 
