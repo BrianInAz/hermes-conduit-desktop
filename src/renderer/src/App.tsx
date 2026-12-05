@@ -4799,6 +4799,7 @@ function Settings({
           key={modelsProfile ? `link:${modelsProfile.n}` : 'models'}
           bots={bots}
           profile={modelsProfile?.profile ?? profile}
+          host={status.url}
           onBack={() => {
             setModelsProfile(null)
             setPage('main')
