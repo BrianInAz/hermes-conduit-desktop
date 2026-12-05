@@ -147,7 +147,18 @@ export function movingChatCategory(categories: ChatCategories, name: string, ste
   return { ...categories, order: movingCategory(categories.order, name, step, shown) }
 }
 
+/**
+ * In-memory fallback for hosts whose last `save()` threw (storage unavailable or quota full):
+ * only populated when persistence fails, cleared once a write succeeds or another window writes `storage`.
+ */
+const unsaved = new Map<string, ChatCategories>()
+/** In-memory fallback for hosts whose `markUnsent(host, true)` threw. */
+const unsentHosts = new Set<string>()
+
 function load(host: string): ChatCategories {
+  if (!host) return NO_CHAT_CATEGORIES
+  const kept = unsaved.get(host)
+  if (kept) return kept
   try {
     return cleanChatCategories(JSON.parse(localStorage.getItem(`${STORAGE}.${host}`) ?? 'null'))
   } catch {
@@ -156,30 +167,39 @@ function load(host: string): ChatCategories {
 }
 
 function save(host: string, categories: ChatCategories): void {
+  if (!host) return
   try {
     if (isEmptyChatCategories(categories)) localStorage.removeItem(`${STORAGE}.${host}`)
     else localStorage.setItem(`${STORAGE}.${host}`, JSON.stringify(categories))
+    unsaved.delete(host)
   } catch {
-    // Kept for this window only.
+    // Kept in memory for this window until storage accepts a write or another window writes.
+    unsaved.set(host, categories)
   }
 }
 
 type Http = (method: 'GET' | 'PUT', path: string, body?: unknown) => Promise<unknown>
 
-/** Sent when another part of this window changed a host's filings (forgetChatCategory); another window hears `storage`. */
+/** Sent when another part of this window changed a host's filings; another window hears `storage`. */
 const CHANGED = 'conduit:chat-categories-changed'
 
 /** A change the host didn't take (no connection): sent on the next connection instead of being replaced by the synced copy. */
 const unsentKey = (host: string) => `${STORAGE}.${host}.unsent`
 function markUnsent(host: string, unsent: boolean): void {
+  if (!host) return
+  if (!unsent) unsentHosts.delete(host)
   try {
-    if (unsent) localStorage.setItem(unsentKey(host), '1')
-    else localStorage.removeItem(unsentKey(host))
+    if (unsent) {
+      localStorage.setItem(unsentKey(host), '1')
+      unsentHosts.delete(host)
+    } else localStorage.removeItem(unsentKey(host))
   } catch {
-    // Then the synced copy wins, as before.
+    if (unsent) unsentHosts.add(host)
   }
 }
 function isUnsent(host: string): boolean {
+  if (!host) return false
+  if (unsentHosts.has(host)) return true
   try {
     return localStorage.getItem(unsentKey(host)) === '1'
   } catch {
@@ -208,7 +228,7 @@ function send(host: string, http: Http): void {
         changes: { [CHAT_CATEGORIES_SYNC_KEY]: isEmptyChatCategories(categories) ? null : categories }
       })
       // Only once the host holds what's kept here: a change made since stays unsent until its own send.
-      if (JSON.stringify(load(host)) === JSON.stringify(categories)) markUnsent(host, false)
+      if (!line.waiting && JSON.stringify(load(host)) === JSON.stringify(categories)) markUnsent(host, false)
     })
     .catch(() => undefined)
 }
@@ -224,7 +244,7 @@ export function forgetChatCategory(host: string, row: FileableRow, http: Http): 
   const next = filingChat(before, row, null)
   save(host, next)
   send(host, http)
-  window.dispatchEvent(new CustomEvent(CHANGED, { detail: host }))
+  window.dispatchEvent(new CustomEvent(CHANGED, { detail: { host, categories: next } }))
 }
 
 /**
@@ -237,6 +257,11 @@ export function useChatCategories(host: string, connected: boolean, http: Http) 
   latest.current = categories
   const asked = useRef('')
   useEffect(() => {
+    const apply = (fresh: ChatCategories) => {
+      if (JSON.stringify(fresh) === JSON.stringify(latest.current)) return
+      latest.current = fresh
+      setCategories(fresh)
+    }
     const reload = () => {
       const fresh = load(host)
       latest.current = fresh
@@ -245,10 +270,14 @@ export function useChatCategories(host: string, connected: boolean, http: Http) 
     reload()
     asked.current = ''
     const changed = (event: Event) => {
-      if ((event as CustomEvent<string>).detail === host) reload()
+      const detail = (event as CustomEvent<{ host: string; categories: ChatCategories }>).detail
+      if (detail?.host === host) apply(detail.categories)
     }
     const stored = (event: StorageEvent) => {
-      if (event.key === `${STORAGE}.${host}`) reload()
+      if (event.key !== `${STORAGE}.${host}`) return
+      // Another window persisted a newer copy: let storage take over again.
+      unsaved.delete(host)
+      reload()
     }
     window.addEventListener(CHANGED, changed)
     window.addEventListener('storage', stored)
@@ -290,7 +319,7 @@ export function useChatCategories(host: string, connected: boolean, http: Http) 
       latest.current = next
       setCategories(next)
       save(host, next)
-      window.dispatchEvent(new CustomEvent(CHANGED, { detail: host }))
+      window.dispatchEvent(new CustomEvent(CHANGED, { detail: { host, categories: next } }))
       send(host, http)
     },
     [host, http]
