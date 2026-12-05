@@ -20,6 +20,7 @@ import { CallChatBridge, type CallChatData } from './CallChatBridge'
 import type { StagedAttachment } from '../state/attachments'
 import type { HeaderCall } from './ChatHeader'
 import { VoiceModeCapsule } from './VoiceModeCapsule'
+import { useVoiceModeChoices } from '../state/voiceModeAvailability'
 import { CallPictureControls } from './CallPictureControls'
 import { ProviderConsentSheet } from './ProviderConsent'
 import { GptLiveCall } from './GptLiveCall'
@@ -273,7 +274,8 @@ export function useChatCall(options: ChatCallOptions): ChatCallState {
     // resumed call's stays in the chat as it started).
     decideSideChat(mode, ringId, resumed)
   }
-  const modeMenu = <VoiceModeCapsule mode={callMode} onPick={switchMode} />
+  const choices = useVoiceModeChoices(connected ? host : undefined, profile)
+  const modeMenu = <VoiceModeCapsule mode={callMode} choices={choices} onPick={switchMode} />
   // The mode the next call takes, picked beside the call button or in Settings > Voice.
   const [nextMode, setNextMode] = useState<VoiceMode>(voiceMode)
   useEffect(() => {
@@ -584,7 +586,7 @@ export function useChatCall(options: ChatCallOptions): ChatCallState {
     end,
     resume: resumeCall,
     afterCall: left !== null,
-    header: { calling, mode: calling ? callMode : nextMode, disabled: !connected, onToggle: toggle, onMode: switchMode },
+    header: { calling, mode: calling ? callMode : nextMode, choices, disabled: !connected, onToggle: toggle, onMode: switchMode },
     view
   }
 }
