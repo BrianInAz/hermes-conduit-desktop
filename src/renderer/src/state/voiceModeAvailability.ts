@@ -61,30 +61,36 @@ function checkModes(key: string, host: string, profile: string | undefined, bill
   return entry
 }
 
-/** Check as either call picker opens, or when Settings is shown. Never carry results across a profile, host or billing change. */
-export function useVoiceModeChoices(host: string | undefined, profile?: string, billing = gptLiveBilling(), eager = false): VoiceModeChoices {
-  const [opens, setOpens] = useState(0)
+/**
+ * Prefetch when a dashboard connects or the profile or billing changes. Opening the picker
+ * refreshes expired results without discarding the choices for that same dashboard and profile.
+ */
+export function useVoiceModeChoices(host: string | undefined, profile?: string, billing = gptLiveBilling()): VoiceModeChoices {
+  const [refreshes, setRefreshes] = useState(0)
   const [reported, setReported] = useState<{ key: string; snapshot: ChoiceSnapshot } | null>(null)
   const scope = profile === 'default' ? undefined : profile
   const localPath = dashboardProfilePath(LOCAL_STATUS, scope)
   const key = JSON.stringify([host, scope, billing, localPath])
 
   useEffect(() => {
-    if (!host || (!eager && opens === 0)) return
+    if (!host) return
     let live = true
     const entry = checkModes(key, host, scope, billing, localPath)
-    setReported({ key, snapshot: entry.snapshot ?? { ...classicOnly, checking: true } })
+    setReported(previous => ({
+      key,
+      snapshot: entry.snapshot ?? { ...(previous?.key === key ? previous.snapshot : classicOnly), checking: true, failed: false }
+    }))
     void entry.result.then(snapshot => {
       if (live) setReported({ key, snapshot })
     })
     return () => {
       live = false
     }
-  }, [key, host, scope, billing, localPath, eager, opens])
+  }, [key, host, scope, billing, localPath, refreshes])
 
   return {
     ...(reported?.key === key ? reported.snapshot : classicOnly),
-    refresh: () => setOpens(opens => opens + 1)
+    refresh: () => setRefreshes(refreshes => refreshes + 1)
   }
 }
 

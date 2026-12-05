@@ -84,15 +84,15 @@ describe('voice mode pickers', () => {
   })
 })
 
-function mountChecks(host: string, profile: string, billing: Billing = 'subscription') {
+function mountChecks(host: string | undefined, profile: string, billing: Billing = 'subscription') {
   let choices: VoiceModeChoices
-  const Probe = ({ dashboard }: { dashboard: string }) => {
-    choices = useVoiceModeChoices(dashboard, profile, billing)
+  const Probe = ({ dashboard, activeProfile }: { dashboard?: string; activeProfile: string }) => {
+    choices = useVoiceModeChoices(dashboard, activeProfile, billing)
     return null
   }
   const root = createRoot(document.createElement('div'))
   roots.push(root)
-  const draw = (dashboard: string) => root.render(createElement(Probe, { dashboard }))
+  const draw = (dashboard: string | undefined, activeProfile = profile) => root.render(createElement(Probe, { dashboard, activeProfile }))
   act(() => draw(host))
   return { choices: () => choices, draw }
 }
@@ -100,6 +100,62 @@ function mountChecks(host: string, profile: string, billing: Billing = 'subscrip
 describe('voice readiness checks', () => {
   const host = 'https://voice.example'
   const profile = 'work'
+
+  it('prefetches on connection and profile changes before either picker opens', async () => {
+    const dashboard = 'https://prefetch.example'
+    const http = vi.fn(async (_method: string, path: string) => {
+      const route = new URL(path, dashboard)
+      const mode = route.searchParams.get('profile') === 'work' ? 'gemini' : 'qwen'
+      return { ok: true, result: { ok: true, available: route.pathname.includes(`/${mode}-live/`) } }
+    })
+    vi.stubGlobal('conduit', { httpOutcome: http })
+    const { choices, draw } = mountChecks(undefined, 'work')
+    expect(http).not.toHaveBeenCalled()
+
+    await act(async () => draw(dashboard))
+    expect(http).toHaveBeenCalledTimes(5)
+    expect(choices().modes).toEqual(['classic', 'gemini'])
+
+    await act(async () => draw(dashboard, 'personal'))
+    expect(http).toHaveBeenCalledTimes(10)
+    expect(choices().modes).toEqual(['classic', 'qwen'])
+
+    // Opening the picker after a successful prefetch uses the fresh result.
+    await act(async () => choices().refresh())
+    expect(http).toHaveBeenCalledTimes(10)
+  })
+
+  it('keeps prefetched choices visible while rechecking the same profile on open', async () => {
+    const dashboard = 'https://recheck.example'
+    const outcome = { ok: true, result: { ok: true, available: true } }
+    const http = vi.fn(async (_method: string, path: string) => ({
+      ok: true,
+      result: { ok: true, available: path.includes('gemini-live') }
+    }))
+    vi.stubGlobal('conduit', { httpOutcome: http })
+    const now = vi.spyOn(Date, 'now')
+    const connectedAt = Date.now()
+    now.mockReturnValue(connectedAt)
+    try {
+      const { choices } = mountChecks(dashboard, 'work')
+      await act(async () => undefined)
+      expect(choices().modes).toEqual(['classic', 'gemini'])
+
+      now.mockReturnValue(connectedAt + 31_000)
+      let release: (value: typeof outcome) => void = () => undefined
+      http.mockImplementationOnce(() => new Promise(resolve => { release = resolve }))
+      await act(async () => choices().refresh())
+      expect(http).toHaveBeenCalledTimes(10)
+      expect(choices().modes).toEqual(['classic', 'gemini'])
+      expect(choices().checking).toBe(true)
+
+      await act(async () => release(outcome))
+      expect(choices().modes).toEqual(['classic', 'gemini'])
+      expect(choices().checking).toBe(false)
+    } finally {
+      now.mockRestore()
+    }
+  })
 
   it('uses the selected profile and billing and shares probes between pickers', async () => {
     const http = vi.fn(async (_method: string, path: string) => {
@@ -112,11 +168,7 @@ describe('voice readiness checks', () => {
 
     const a = mountChecks(host, profile)
     const b = mountChecks(host, profile)
-    expect(http).not.toHaveBeenCalled()
-    await act(async () => {
-      a.choices().refresh()
-      b.choices().refresh()
-    })
+    await act(async () => undefined)
 
     expect(http).toHaveBeenCalledTimes(5)
     expect(http).toHaveBeenCalledWith('GET', '/api/plugins/conduit_push/local-live/status?conduit_profile=work', undefined, 30_000, host)
@@ -126,7 +178,7 @@ describe('voice readiness checks', () => {
     expect(a.choices().failed).toBe(false)
 
     const api = mountChecks(host, profile, 'api')
-    await act(async () => api.choices().refresh())
+    await act(async () => undefined)
     expect(api.choices().modes).toEqual(['classic', 'gemini'])
   })
 
@@ -141,7 +193,7 @@ describe('voice readiness checks', () => {
       })
     })
     const { choices, draw } = mountChecks(host, 'another-profile')
-    await act(async () => choices().refresh())
+    await act(async () => undefined)
     expect(choices().modes).toEqual(['classic'])
     expect(choices().failed).toBe(true)
     await act(async () => draw(otherHost))

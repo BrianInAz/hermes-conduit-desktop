@@ -119,7 +119,7 @@ export function VoiceModeSettings({
   const [geminiSearch, setGeminiSearch] = useState<SearchMode>(() => searchMode('gemini'))
   const [qwenSearch, setQwenSearch] = useState<SearchMode>(() => searchMode('qwen'))
   const [billing, setBilling] = useState<Billing>(gptLiveBilling)
-  const choices = useVoiceModeChoices(host, profile, billing, true)
+  const choices = useVoiceModeChoices(host, profile, billing)
   const otherModes = VOICE_MODES.filter(choice => !choices.modes.includes(choice))
   const check = voiceModeCheckMessage(choices)
   const status = useKeptStatus<Availability>(mode === 'gpt', withProfile(STATUS_PATH, profile), body => availability(body, billing), { timeout: 12_000, variant: billing })

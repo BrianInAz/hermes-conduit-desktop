@@ -46,6 +46,8 @@ export interface ChatCallOptions {
   chatId: string | null
   liveId: string | null | undefined
   connected: boolean
+  /** Chat windows that leave calls to the main window do not need to check voice modes. */
+  showVoiceModePicker?: boolean
   store: TranscriptStore
   running: boolean
   /** Counts the chat's finished turns, so the call hears each reply end. */
@@ -274,7 +276,7 @@ export function useChatCall(options: ChatCallOptions): ChatCallState {
     // resumed call's stays in the chat as it started).
     decideSideChat(mode, ringId, resumed)
   }
-  const choices = useVoiceModeChoices(connected ? host : undefined, profile)
+  const choices = useVoiceModeChoices(connected && options.showVoiceModePicker !== false ? host : undefined, profile)
   const modeMenu = <VoiceModeCapsule mode={callMode} choices={choices} onPick={switchMode} />
   // The mode the next call takes, picked beside the call button or in Settings > Voice.
   const [nextMode, setNextMode] = useState<VoiceMode>(voiceMode)
