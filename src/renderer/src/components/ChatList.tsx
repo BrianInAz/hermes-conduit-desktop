@@ -35,7 +35,8 @@ import { Spinner } from './Spinner'
 import { useListMotion } from '../state/listMotion'
 import { chatCategoryNames, chatCategoryOf, withCategoryHeadings, type ChatCategoriesControl } from '../state/chatCategories'
 import { cleanName } from '../state/botCategories'
-import { ask, askText } from '../state/dialogs'
+import { askText } from '../state/dialogs'
+import { CHAT_CATEGORY_RENAMED, CHAT_CATEGORY_RENAMED_STORAGE, ManageCategoriesSheet, promptDeleteChatCategory, promptRenameChatCategory } from './ManageCategoriesSheet'
 import { sessionReference } from '../state/sessionRef'
 
 const EXPANDED_NESTS = 'conduit.expanded-nests'
@@ -194,6 +195,8 @@ interface Props {
   otherRows?: OtherChatRow[]
   badgeFor?: (url: string) => HostBadge | null
   onOpenOther?: (row: OtherChatRow) => void
+  /** Opens Manage Categories from Category › (desktop#1287); omitted in standalone lists, which open their own sheet. */
+  onManageCategories?: () => void
 }
 
 export interface MoveTarget {
@@ -279,6 +282,7 @@ export function ChatList({
   onOpenOther,
   onHide,
   categories,
+  onManageCategories,
   footer
 }: Props) {
   const [query, setQuery] = useState('')
@@ -309,7 +313,8 @@ export function ChatList({
     return () => window.clearTimeout(timer)
   }, [copied])
   /** A category heading's menu: Rename…, Move Earlier and Later, Delete Category. */
-  const [headingMenu, setHeadingMenu] = useState<{ name: string; x: number; y: number } | null>(null)
+  const [headingMenu, setHeadingMenu] = useState<{ name: string; x: number; y: number; fromRight?: boolean } | null>(null)
+  const [managingCategories, setManagingCategories] = useState(false)
   const menuRef = useRef<HTMLDivElement>(null)
   const [menuTop, setMenuTop] = useState<number | null>(null)
   // The old clamp assumed a fixed menu height; a Move-to-Project or Mute submenu is taller and
@@ -383,30 +388,13 @@ export function ChatList({
   }
   async function renameChatCategory(old: string) {
     setHeadingMenu(null)
-    const name = cleanName(await askText(t('Rename Category'), old, { confirm: t('Save'), maxLength: 40 }))
-    if (!name || name === old || !categories) return
-    // A folded heading stays folded under its new name.
-    const oldKey = `cat:${old.trim().toLowerCase()}`
-    if (closedSections.includes(oldKey)) {
-      const next = [...new Set(closedSections.map(k => (k === oldKey ? `cat:${name.toLowerCase()}` : k)))]
-      setClosedSections(next)
-      writeClosedSections(next)
-    }
-    // And one showing all its chats keeps showing them.
-    const newKey = `cat:${name.toLowerCase()}`
-    setShowingAll(current => {
-      if (!current.has(oldKey)) return current
-      const next = new Set(current)
-      next.delete(oldKey)
-      next.add(newKey)
-      return next
-    })
-    categories.rename(old, name)
+    if (!categories) return
+    await promptRenameChatCategory(categories, old)
   }
   async function deleteChatCategory(name: string) {
     setHeadingMenu(null)
-    if (!(await ask(`${t('Delete {name}?', { name })}\n\n${t('Its chats go back to the list by date.')}`, { confirm: t('Delete Category'), destructive: true }))) return
-    categories?.remove(name)
+    if (!categories) return
+    await promptDeleteChatCategory(categories, name)
   }
 
   function finishRename(save: boolean) {
@@ -424,6 +412,38 @@ export function ChatList({
   const grouped = canGroup && groupByProfile
   const [showingAll, setShowingAll] = useState<Set<string>>(() => new Set())
   const [closedSections, setClosedSections] = useState<string[]>(readClosedSections)
+  // A renamed category keeps its folded and Show-more state whichever window renamed it (heading, row, header, or pop-out).
+  useEffect(() => {
+    const migrate = (oldKey: string, newKey: string) => {
+      setClosedSections(current => (current.includes(oldKey) ? [...new Set(current.map(k => (k === oldKey ? newKey : k)))] : current))
+      setShowingAll(current => {
+        if (!current.has(oldKey)) return current
+        const next = new Set(current)
+        next.delete(oldKey)
+        next.add(newKey)
+        return next
+      })
+    }
+    const onRenamed = (event: Event) => {
+      const { oldKey, newKey } = (event as CustomEvent<{ oldKey: string; newKey: string }>).detail
+      migrate(oldKey, newKey)
+    }
+    const onStorage = (event: StorageEvent) => {
+      if (event.key !== CHAT_CATEGORY_RENAMED_STORAGE || !event.newValue) return
+      try {
+        const parsed = JSON.parse(event.newValue) as { oldKey?: unknown; newKey?: unknown }
+        if (typeof parsed.oldKey === 'string' && typeof parsed.newKey === 'string') migrate(parsed.oldKey, parsed.newKey)
+      } catch {
+        // Ignore malformed cross-window payloads.
+      }
+    }
+    window.addEventListener(CHAT_CATEGORY_RENAMED, onRenamed)
+    window.addEventListener('storage', onStorage)
+    return () => {
+      window.removeEventListener(CHAT_CATEGORY_RENAMED, onRenamed)
+      window.removeEventListener('storage', onStorage)
+    }
+  }, [])
   const toggleSection = (p: string) => {
     const next = closedSections.includes(p) ? closedSections.filter(x => x !== p) : [...closedSections, p]
     setClosedSections(next)
@@ -797,8 +817,14 @@ export function ChatList({
         if (e && onOpenInTab && opensInTab(e)) onOpenInTab(row)
         else onSelect(row)
       },
-      menuAt: (row, x, y) => setMenu({ row, x, y }),
-      toggleMenu: (row, x, y) => setMenu(m => (m?.row.id === row.id ? null : { row, x, y })),
+      menuAt: (row, x, y) => {
+        setHeadingMenu(null)
+        setMenu({ row, x, y })
+      },
+      toggleMenu: (row, x, y) => {
+        setHeadingMenu(null)
+        setMenu(m => (m?.row.id === row.id ? null : { row, x, y }))
+      },
       rename: (id, title) => setRenaming({ id, title }),
       finishRename: save => latest.current.finishRename(save)
     }),
@@ -1025,24 +1051,46 @@ export function ChatList({
           <div role="group" aria-label={section.title}>
             {(() => {
               const closed = sectionClosed(section)
+              if (section.category && categories) {
+                const name = section.category
+                const menuOpen = headingMenu?.name.toLowerCase() === name.toLowerCase()
+                return (
+                  <div
+                    className="sect-head"
+                    onContextMenu={e => {
+                      e.preventDefault()
+                      setMenu(null)
+                      setHeadingMenu({ name, x: e.clientX, y: e.clientY })
+                    }}
+                  >
+                    <button className="sect sect-profile" aria-expanded={!closed} onClick={() => toggleSection(sectionKey(section))}>
+                      <Icon name="chevronDown" className={closed ? 'closed' : undefined} />
+                      <Icon name="folder" className="sect-category" />
+                      {section.title}
+                    </button>
+                    <button
+                      type="button"
+                      className="sect-more"
+                      aria-label={t('More')}
+                      title={t('More')}
+                      aria-haspopup="menu"
+                      aria-expanded={menuOpen}
+                      onClick={e => {
+                        e.stopPropagation()
+                        setMenu(null)
+                        const box = e.currentTarget.getBoundingClientRect()
+                        setHeadingMenu(current => (current && current.name.toLowerCase() === name.toLowerCase() ? null : { name, x: box.right, y: box.bottom + 4, fromRight: true }))
+                      }}
+                    >
+                      <Icon name="more" />
+                    </button>
+                  </div>
+                )
+              }
               return (
-                <button
-                  className="sect sect-profile"
-                  aria-expanded={!closed}
-                  onClick={() => toggleSection(sectionKey(section))}
-                  onContextMenu={
-                    section.category && categories
-                      ? e => {
-                          e.preventDefault()
-                          setMenu(null)
-                          setHeadingMenu({ name: section.category!, x: e.clientX, y: e.clientY })
-                        }
-                      : undefined
-                  }
-                >
+                <button className="sect sect-profile" aria-expanded={!closed} onClick={() => toggleSection(sectionKey(section))}>
                   <Icon name="chevronDown" className={closed ? 'closed' : undefined} />
                   {section.profile?.startsWith('host:') && badgeFor?.(section.profile.slice(5)) ? <HostBadgeMark badge={badgeFor(section.profile.slice(5))!} /> : null}
-                  {section.category ? <Icon name="folder" className="sect-category" /> : null}
                   {section.title}
                 </button>
               )
@@ -1306,6 +1354,18 @@ export function ChatList({
                   {t('Remove from Category')}
                 </button>
               ) : null}
+              {chatCategoryNames(categories.categories).length ? (
+                <button
+                  role="menuitem"
+                  onClick={() => {
+                    setMenu(null)
+                    if (onManageCategories) onManageCategories()
+                    else setManagingCategories(true)
+                  }}
+                >
+                  {t('Manage Categories…')}
+                </button>
+              ) : null}
             </>
           ) : moving !== false ? (
             <>
@@ -1525,8 +1585,9 @@ export function ChatList({
       {headingMenu && categories ? (() => {
         const shown = sections.flatMap(section => (section.category ? [section.category] : []))
         const at = shown.findIndex(name => name.toLowerCase() === headingMenu.name.toLowerCase())
+        const left = Math.max(8, Math.min(headingMenu.fromRight ? headingMenu.x - 180 : headingMenu.x, window.innerWidth - 220))
         return (
-          <div className="host-menu row-menu" role="menu" style={{ left: Math.min(headingMenu.x, window.innerWidth - 220), top: Math.max(8, Math.min(headingMenu.y, window.innerHeight - 170)) }}>
+          <div className="host-menu row-menu" role="menu" aria-label={headingMenu.name} style={{ left, top: Math.max(8, Math.min(headingMenu.y, window.innerHeight - 170)) }}>
             <button role="menuitem" onClick={() => void renameChatCategory(headingMenu.name)}>
               {t('Rename…')}
             </button>
@@ -1542,6 +1603,14 @@ export function ChatList({
           </div>
         )
       })() : null}
+      {!onManageCategories && managingCategories && categories ? (
+        <ManageCategoriesSheet
+          names={chatCategoryNames(categories.categories)}
+          onRename={renameChatCategory}
+          onDelete={deleteChatCategory}
+          onClose={() => setManagingCategories(false)}
+        />
+      ) : null}
       </div>
     </section>
   )
